@@ -62,6 +62,6 @@ if R is not None and not R.empty:
     st.download_button("⬇️ Λήψη CSV", R.to_csv(index=False).encode("utf-8-sig"), "screener.csv", "text/csv")
 elif R is not None:
     st.info("Καμία μετοχή δεν ταιριάζει – χαλάρωσε τα φίλτρα.")
-st.caption(legal.disclosure(source="Yahoo Finance screener") + " Κεφαλαιοποίηση σε USD.")
+legal.show_disclosure(source="Yahoo Finance screener", extra=" · κεφαλαιοποίηση σε USD")
 
 uistate.persist("screener")

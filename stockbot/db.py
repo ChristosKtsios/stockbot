@@ -561,7 +561,16 @@ def mark_alert(user_id: int, ticker: str, data_date: str) -> bool:
 
 
 # --------------------------- ειδοποιήσεις τιμής ---------------------------
-ALERT_KINDS = {"above": "Τιμή πάνω από", "below": "Τιμή κάτω από", "move": "Κίνηση ημέρας ≥ (%)"}
+ALERT_KINDS = {"above": "Τιμή πάνω από", "below": "Τιμή κάτω από", "move": "Κίνηση ημέρας ≥ (%)",
+               # τεχνικοί όροι (ελέγχονται με το ημερήσιο κλείσιμο/τελευταία τιμή)
+               "rsi_below": "RSI (14) κάτω από", "rsi_above": "RSI (14) πάνω από",
+               "sma200_up": "Τιμή περνά ΠΑΝΩ από τον μέσο όρο 200 ημ.",
+               "sma200_down": "Τιμή πέφτει ΚΑΤΩ από τον μέσο όρο 200 ημ.",
+               "golden": "Χρυσός σταυρός (SMA 50 πάνω από SMA 200)",
+               "death": "Σταυρός θανάτου (SMA 50 κάτω από SMA 200)",
+               "high52": "Νέο υψηλό 52 εβδομάδων", "low52": "Νέο χαμηλό 52 εβδομάδων"}
+TECH_KINDS = {"rsi_below", "rsi_above", "sma200_up", "sma200_down", "golden", "death", "high52", "low52"}
+NO_VALUE_KINDS = TECH_KINDS - {"rsi_below", "rsi_above"}      # δεν χρειάζονται αριθμό
 
 
 def add_price_alert(user_id: int, ticker: str, kind: str, value: float, note: str = "") -> int:
@@ -592,6 +601,36 @@ def trigger_price_alert(alert_id: int, price: float, keep_active: bool = False) 
     with engine().begin() as c:
         c.execute(update(price_alerts).where(price_alerts.c.id == alert_id)
                   .values(active=1 if keep_active else 0, triggered_at=now(), triggered_price=float(price)))
+
+
+def check_tech_alert(kind: str, value: float, close) -> bool:
+    """Τεχνικοί όροι πάνω στη σειρά κλεισιμάτων (pandas Series, τελευταία τιμή = σήμερα).
+    Οι «διασταυρώσεις» ισχύουν μόνο την ημέρα που συμβαίνουν (χθες όχι, σήμερα ναι)."""
+    import technicals as TA
+    c = close.dropna()
+    if len(c) < 30:
+        return False
+    if kind in ("rsi_below", "rsi_above"):
+        r = float(TA._rsi(c).iloc[-1])
+        return r <= value if kind == "rsi_below" else r >= value
+    if kind in ("sma200_up", "sma200_down"):
+        if len(c) < 201:
+            return False
+        m = c.rolling(200).mean()
+        was, now_ = c.iloc[-2] > m.iloc[-2], c.iloc[-1] > m.iloc[-1]
+        return (not was and now_) if kind == "sma200_up" else (was and not now_)
+    if kind in ("golden", "death"):
+        if len(c) < 201:
+            return False
+        f, s_ = c.rolling(50).mean(), c.rolling(200).mean()
+        was, now_ = f.iloc[-2] > s_.iloc[-2], f.iloc[-1] > s_.iloc[-1]
+        return (not was and now_) if kind == "golden" else (was and not now_)
+    if kind in ("high52", "low52"):
+        w = c.iloc[-253:-1]
+        if len(w) < 200:
+            return False
+        return c.iloc[-1] > w.max() if kind == "high52" else c.iloc[-1] < w.min()
+    return False
 
 
 def check_alert(kind: str, value: float, price: float, prev_close: float) -> bool:

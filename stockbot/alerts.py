@@ -129,14 +129,21 @@ def main() -> int:
 
 
 def check_prices() -> int:
-    """Ειδοποιήσεις τιμής: τρέχει συχνά (κάθε ώρα). Οι «πάνω/κάτω από» στέλνονται μία φορά και
-    απενεργοποιούνται· η «κίνηση ημέρας» μία φορά τη μέρα και μένει ενεργή."""
+    """Ειδοποιήσεις τιμής και τεχνικών όρων: τρέχει κάθε 15' τις ώρες αγοράς.
+    «Πάνω/κάτω από», RSI: μία φορά και απενεργοποιούνται. «Κίνηση ημέρας» και οι διασταυρώσεις / νέα υψηλά:
+    το πολύ μία φορά τη μέρα και μένουν ενεργές."""
     import market as M
     al = db.list_price_alerts(active_only=True)
     if not al:
         print("Καμία ενεργή ειδοποίηση τιμής.")
         return 0
-    data = M.download(sorted({a["ticker"] for a in al}), period="5d", interval="1d")
+    tech = sorted({a["ticker"] for a in al if a["kind"] in db.TECH_KINDS})
+    plain = sorted({a["ticker"] for a in al if a["kind"] not in db.TECH_KINDS} - set(tech))
+    data = {}
+    if plain:
+        data.update(M.download(plain, period="5d", interval="1d"))
+    if tech:
+        data.update(M.download(tech, period="2y", interval="1d"))          # αρκετή ιστορία για SMA 200 / 52 εβδ.
     sent = 0
     for a in al:
         d = data.get(a["ticker"])
@@ -144,16 +151,27 @@ def check_prices() -> int:
         if d is None or len(d) < 2 or not (ch["ntfy_topic"] or ch["telegram_chat_id"]):
             continue
         price, prev = float(d.Close.iloc[-1]), float(d.Close.iloc[-2])
-        if not db.check_alert(a["kind"], a["value"], price, prev):
+        k = a["kind"]
+        hit = db.check_tech_alert(k, a["value"], d.Close) if k in db.TECH_KINDS else \
+            db.check_alert(k, a["value"], price, prev)
+        if not hit:
             continue
-        if a["kind"] == "move" and not db.mark_alert(a["user_id"], f"__PX{a['id']}__", str(d.index[-1].date())):
+        daily = k in ("move", "sma200_up", "sma200_down", "golden", "death", "high52", "low52")
+        if daily and not db.mark_alert(a["user_id"], f"__PX{a['id']}__", str(d.index[-1].date())):
             continue
-        what = {"above": f"πέρασε πάνω από {a['value']:,.2f}", "below": f"έπεσε κάτω από {a['value']:,.2f}",
-                "move": f"κινείται {price / prev - 1:+.1%} σήμερα (όριο ±{a['value']:g}%)"}[a["kind"]]
+        if k in ("rsi_below", "rsi_above"):
+            import technicals as TA
+            what = (f"– RSI (14) {'κάτω' if k == 'rsi_below' else 'πάνω'} από {a['value']:g} "
+                    f"(τώρα {float(TA._rsi(d.Close.dropna()).iloc[-1]):.0f})")
+        elif k in db.TECH_KINDS:
+            what = "– " + db.ALERT_KINDS[k]
+        else:
+            what = {"above": f"πέρασε πάνω από {a['value']:,.2f}", "below": f"έπεσε κάτω από {a['value']:,.2f}",
+                    "move": f"κινείται {price / prev - 1:+.1%} σήμερα (όριο ±{a['value']:g}%)"}[k]
         txt = f"{a['ticker']} {what}\nΤιμή τώρα: {price:,.2f}" + (f"\n📝 {a['note']}" if a.get("note") else "")
-        if send_all(ch, f"🔔 Ειδοποίηση τιμής – {a['ticker']}", txt + "\n\nΟρίστηκε από εσένα · δεν είναι σύσταση.",
+        if send_all(ch, f"🔔 Ειδοποίηση – {a['ticker']}", txt + "\n\nΟρίστηκε από εσένα · δεν είναι σύσταση.",
                     priority="high"):
-            db.trigger_price_alert(a["id"], price, keep_active=(a["kind"] == "move"))
+            db.trigger_price_alert(a["id"], price, keep_active=daily)
             sent += 1
     print(f"{len(al)} ενεργές ειδοποιήσεις τιμής, {sent} στάλθηκαν.")
     return 0

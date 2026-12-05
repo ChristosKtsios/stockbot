@@ -60,7 +60,7 @@ else:
                            "Τελ. 30 ημέρες": st.column_config.LineChartColumn(width="small"),
                            "Προτ. θέση": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1,
                                                                          help="Η απόφαση της εφαρμογής")})
-        st.caption(legal.disclosure())
+        legal.show_disclosure()
         st.caption("Πάτα μια γραμμή για πλήρη ανάλυση. «Προτ. θέση» = η απόφαση της εφαρμογής · «Τεχν. σύνοψη» = "
                    "ενημερωτικό (δεν προέβλεψε την κατεύθυνση στους ελέγχους μας).")
         if ev and ev.selection.rows:
@@ -69,42 +69,55 @@ else:
     if missing:
         st.warning("Δεν βρέθηκαν δεδομένα για: " + ", ".join(missing))
     with st.expander("Αφαίρεση από τη λίστα"):
-        rm = st.multiselect("Σύμβολα", wl, key="wl_rm")
+        rm = st.multiselect("Σύμβολα", wl, key="wl_rm", placeholder="Διάλεξε σύμβολα…")
         if st.button("Αφαίρεση", disabled=not rm):
             for t in rm:
                 db.remove_watch(user["id"], t)
             st.rerun()
 
 # ------------------------------ ειδοποιήσεις τιμής ------------------------------
-st.subheader("🔔 Ειδοποιήσεις τιμής")
+st.subheader("🔔 Ειδοποιήσεις τιμής και τεχνικών σημάτων")
 has_channel = bool(db.get_setting(user["id"], "ntfy_topic") or db.get_setting(user["id"], "telegram_chat_id"))
 if not has_channel:
     st.warning("Για να έρχονται στο κινητό, βάλε θέμα ntfy ή Telegram στη σελίδα «Λογαριασμός».")
-st.caption("Έλεγχος κάθε ώρα. «Πάνω/κάτω από»: μία ειδοποίηση και μετά απενεργοποιείται. "
-           "«Κίνηση ημέρας»: μία φορά τη μέρα, όποτε η τιμή κινηθεί πάνω από το ποσοστό (προς τα πάνω ή κάτω).")
+st.caption("Έλεγχος **κάθε 15 λεπτά** τις ώρες αγοράς. «Πάνω/κάτω από» και RSI: μία ειδοποίηση και μετά "
+           "απενεργοποιείται. «Κίνηση ημέρας», διασταυρώσεις και νέα υψηλά/χαμηλά: το πολύ μία φορά τη μέρα, "
+           "και μένουν ενεργές.")
+t_opts = sorted(set(wl) | {h["ticker"] for h in db.list_holdings(user["id"])})
+b1, b2 = st.columns([2, 3])
+at = b1.selectbox("Σύμβολο", t_opts, index=None, placeholder="Διάλεξε ή γράψε", accept_new_options=True, key="al_sym")
+kind = b2.selectbox("Συνθήκη", list(db.ALERT_KINDS), format_func=db.ALERT_KINDS.get, key="al_kind",
+                    help="Οι τεχνικοί όροι (RSI, μέσοι όροι, υψηλά) ελέγχονται με τις ημερήσιες τιμές. "
+                         "RSI κάτω από 30 = «υπερπώληση», πάνω από 70 = «υπεραγορά».")
 with st.form("add_alert", clear_on_submit=True):
-    b1, b2, b3, b4 = st.columns([2, 2, 1.3, 1])
-    t_opts = sorted(set(wl) | {h["ticker"] for h in db.list_holdings(user["id"])})
-    at = b1.selectbox("Σύμβολο", t_opts, index=None, placeholder="Διάλεξε ή γράψε", accept_new_options=True)
-    kind = b2.selectbox("Συνθήκη", list(db.ALERT_KINDS), format_func=db.ALERT_KINDS.get)
-    val = b3.number_input("Τιμή ή %", min_value=0.0, value=0.0, step=1.0, format="%.4f")
-    note = st.text_input("Σημείωση (προαιρετικά)", placeholder="π.χ. σκέψου αγορά εδώ")
-    if b4.form_submit_button("Ορισμός", type="primary", width="stretch"):
+    c1, c2 = st.columns([1.3, 3])
+    if kind in db.NO_VALUE_KINDS:
+        val = 1.0
+        c1.markdown("&nbsp;")
+        c1.caption("Δεν χρειάζεται αριθμός.")
+    else:
+        dflt = {"rsi_below": 30.0, "rsi_above": 70.0, "move": 3.0}.get(kind, 0.0)
+        val = c1.number_input("RSI" if kind.startswith("rsi") else "Τιμή ή %", min_value=0.0,
+                              max_value=100.0 if kind.startswith("rsi") else None, value=dflt, step=1.0,
+                              format="%.2f" if kind.startswith("rsi") or kind == "move" else "%.4f")
+    note = c2.text_input("Σημείωση (προαιρετικά)", placeholder="π.χ. σκέψου αγορά εδώ")
+    if st.form_submit_button("🔔 Ορισμός ειδοποίησης", type="primary"):
         if not at or val <= 0:
             st.error("Διάλεξε σύμβολο και βάλε τιμή μεγαλύτερη από 0.")
         else:
             db.add_price_alert(user["id"], at, kind, val, note)
-            st.success(f"Ορίστηκε: {at} – {db.ALERT_KINDS[kind]} {val:g}")
+            st.success(f"Ορίστηκε: {at} – {db.ALERT_KINDS[kind]}" + ("" if kind in db.NO_VALUE_KINDS else f" {val:g}"))
 als = db.list_price_alerts(user["id"])
 if als:
-    A = pd.DataFrame([{"id": a["id"], "Σύμβολο": a["ticker"], "Συνθήκη": db.ALERT_KINDS[a["kind"]], "Όριο": a["value"],
+    A = pd.DataFrame([{"id": a["id"], "Σύμβολο": a["ticker"], "Συνθήκη": db.ALERT_KINDS.get(a["kind"], a["kind"]),
+                       "Όριο": "—" if a["kind"] in db.NO_VALUE_KINDS else f"{a['value']:g}",
                        "Κατάσταση": "🟢 Ενεργή" if a["active"] else "✅ Στάλθηκε",
                        "Τελευταία φορά": a["triggered_at"].strftime("%d/%m %H:%M") if a["triggered_at"] else "",
                        "Σημείωση": a["note"] or ""} for a in als])
     st.dataframe(A.drop(columns="id"), hide_index=True, width="stretch")
     dl = st.multiselect("Διαγραφή", A["id"], format_func=lambda i: f"#{i} {A.set_index('id').loc[i, 'Σύμβολο']} "
                                                               f"{A.set_index('id').loc[i, 'Συνθήκη']} "
-                                                              f"{A.set_index('id').loc[i, 'Όριο']:g}", key="al_rm")
+                                                              f"{A.set_index('id').loc[i, 'Όριο']}", key="al_rm", placeholder="Διάλεξε ειδοποιήσεις…")
     if st.button("Διαγραφή ειδοποιήσεων", disabled=not dl):
         for i in dl:
             db.delete_price_alert(user["id"], int(i))

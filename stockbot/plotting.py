@@ -69,7 +69,7 @@ def build_figure(ticker: str, name: str, df: pd.DataFrame, fc: dict, days: int =
 #  Επαγγελματικό διάγραμμα (σελίδα «Ανάλυση»): τύπος, δείκτες, πάνελ, εργαλεία σχεδίασης
 # ------------------------------------------------------------------------------------------------
 OVERLAYS = ["SMA 20", "SMA 50", "SMA 200", "EMA 20", "Bollinger", "Ichimoku", "VWAP", "Πρόγνωση 20 ημ."]
-PANELS = ["Όγκος", "RSI", "Stoch RSI", "MACD", "Stochastic", "Προτεινόμενη θέση"]
+PANELS = ["Όγκος", "RSI", "RSI 7", "Stoch RSI", "MACD", "Stochastic", "Προτεινόμενη θέση"]   # «RSI» = RSI 14
 KINDS = ["Κεριά", "Γραμμή", "Περιοχή", "Ράβδοι OHLC", "Heikin-Ashi"]
 DRAW_TOOLS = ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]
 CHART_CONFIG = {"modeBarButtonsToAdd": DRAW_TOOLS, "showSendToCloud": False, "displayModeBar": True,
@@ -102,6 +102,9 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
               window: int | None = None, crypto: bool = False) -> go.Figure:
     """Διάγραμμα σε στυλ πλατφόρμας: ό,τι επιλέγει ο χρήστης, με zoom/pan και εργαλεία σχεδίασης.
     Οι δείκτες υπολογίζονται σε ΟΛΟ το ιστορικό και μετά κόβεται το παράθυρο (σωστοί μέσοι από την αρχή)."""
+    if getattr(df.index, "tz", None) is not None:          # ημερομηνίες χωρίς ζώνη ώρας για τον browser
+        df = df.copy()
+        df.index = df.index.tz_localize(None)
     full = df
     d = df.tail(window) if window else df
     panels = [p for p in panels if not (p == "Προτεινόμενη θέση" and (intraday or fc is None))]
@@ -177,14 +180,16 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
             fig.add_trace(go.Scatter(x=d.index, y=full.Volume.rolling(20).mean().reindex(d.index), name="Μ.Ο. όγκου 20",
                                      line=dict(color=GREY, width=1), showlegend=False), i, 1)
             fig.update_yaxes(title_text="Όγκος", row=i, col=1)
-        elif p == "RSI":
+        elif p in ("RSI", "RSI 7"):
+            # RSI 14 (κλασικό, όρια 70/30) ή RSI 7 (γρηγορότερο, συνήθη όρια 80/20)
+            n, hi, lo = (7, 80, 20) if p == "RSI 7" else (14, 70, 30)
             r = c.diff()
-            rs = r.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean() / (-r.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-            fig.add_trace(go.Scatter(x=d.index, y=(100 - 100 / (1 + rs)).reindex(d.index), name="RSI 14", showlegend=False,
-                                     line=dict(color=PURPLE, width=1)), i, 1)
-            for y, cc in [(70, DOWN), (30, UP)]:
+            rs = r.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean() / (-r.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+            fig.add_trace(go.Scatter(x=d.index, y=(100 - 100 / (1 + rs)).reindex(d.index), name=f"RSI {n}", showlegend=False,
+                                     line=dict(color=PURPLE if n == 14 else ORANGE, width=1)), i, 1)
+            for y, cc in [(hi, DOWN), (lo, UP)]:
                 fig.add_hline(y=y, line=dict(dash="dot", color=cc, width=1), row=i, col=1)
-            fig.update_yaxes(title_text="RSI", range=[0, 100], row=i, col=1)
+            fig.update_yaxes(title_text=f"RSI {n}", range=[0, 100], row=i, col=1)
         elif p == "Stoch RSI":
             import technicals as TA
             sk, sd = TA.stoch_rsi(c)

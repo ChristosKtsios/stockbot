@@ -67,6 +67,8 @@ def oscillators(d: pd.DataFrame) -> list[dict]:
 
     r = float(_rsi(c).iloc[-1])
     add("RSI (14)", r, r < 30, r > 70)
+    r7 = float(_rsi(c, 7).iloc[-1])
+    add("RSI (7)", r7, r7 < 20, r7 > 80)
     lo9, hi9 = l.rolling(9).min(), h.rolling(9).max()
     k = (100 * (c - lo9) / (hi9 - lo9).replace(0, np.nan)).rolling(6).mean()
     add("Stochastic (9,6)", k.iloc[-1], k.iloc[-1] < 20, k.iloc[-1] > 80)

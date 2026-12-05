@@ -64,6 +64,8 @@ def fetch_prices(ticker: str, period: str = PERIOD) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+    if getattr(df.index, "tz", None) is not None:
+        df.index = df.index.tz_localize(None)
     return drop_unfinished_bar(df, ticker)
 
 

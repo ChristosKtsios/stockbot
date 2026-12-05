@@ -74,15 +74,31 @@ pages = {
           else []),
     ],
 }
-nav = st.navigation(pages, expanded=True)
+import mode
+SIMPLE_TITLES = ["Αγορές", "Ανάλυση", "Χρηματιστήριο Αθηνών", "Ειδήσεις", "Η λίστα μου", "Οι μετοχές μου",
+                 "Αποθηκευμένες αναλύσεις", "Πώς λειτουργεί", "Λογαριασμός & ειδοποιήσεις"]
+simple = mode.is_simple()
+nav = st.navigation(pages, expanded=True, position="hidden" if simple else "sidebar")
 with st.sidebar:
     # γρήγορη αναζήτηση από κάθε σελίδα (όπως η μπάρα αναζήτησης των οικονομικών sites)
     with st.form("quick_search", clear_on_submit=True, border=False):
-        qs = st.text_input("🔎 Αναζήτηση", placeholder="Εταιρεία ή σύμβολο, π.χ. Apple, BTC",
+        qs = st.text_input("🔎 Αναζήτηση", placeholder="Εταιρεία ή σύμβολο, π.χ. ΔΕΗ, Apple, BTC",
                            label_visibility="collapsed")
         if st.form_submit_button("Ανάλυση", icon=":material/search:", width="stretch") and qs.strip():
             st.session_state.open_ticker = qs.strip()
             st.switch_page("views/analyze.py")
+    mode.selector()
+    if simple:
+        # λίγες, βασικές σελίδες· τα υπόλοιπα κάτω από «Περισσότερα»
+        allp = [p for sec in pages.values() for p in sec]
+        for t in SIMPLE_TITLES:
+            pg = next((p for p in allp if p.title == t), None)
+            if pg is not None:
+                st.page_link(pg, label=pg.title, icon=pg.icon)
+        with st.expander("Περισσότερα"):
+            for pg in allp:
+                if pg.title not in SIMPLE_TITLES:
+                    st.page_link(pg, label=pg.title, icon=pg.icon)
     st.divider()
     st.markdown(f"👤 **{user.get('display_name') or user['email']}**")
     st.caption(user["email"])

@@ -14,6 +14,8 @@ import pandas as pd
 import plotting as PL
 import technicals as TA
 import drawchart
+import glossary
+import mode
 import uistate
 from prefs import cost_line
 
@@ -83,16 +85,27 @@ def looks_like_symbol(q: str) -> bool:
     return q.isupper() or "." in q or any(ch.isdigit() for ch in q)
 
 
+def _today():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Europe/Athens")).date()
+
+
 st.title("📊 Ανάλυση μετοχής")
+SIMPLE = mode.is_simple()
 
 # ------------------------- επιλογή μετοχής -------------------------
 c1, c2 = st.columns([2, 3])
 _EX = EXCHANGES + [CRYPTO]
 ex_labels = [ALL] + [label(e) for e in _EX]
 uistate.bind("analyze", {"ex_choice": (ALL, ex_labels)})
-ex_choice = c1.selectbox("Χρηματιστήριο", ex_labels, key="ex_choice",
-                         help="Διάλεξε αγορά για να φιλτράρεις την αναζήτηση, ή άφησε «Όλα». "
-                              "Κρυπτονομίσματα: γράψε π.χ. BTC ή ETH (τιμή σε €).")
+if SIMPLE:                                   # απλή προβολή: μόνο το πεδίο αναζήτησης
+    c2 = st.container()
+    ex_choice = ALL
+else:
+    ex_choice = c1.selectbox("Χρηματιστήριο", ex_labels, key="ex_choice",
+                             help="Διάλεξε αγορά για να φιλτράρεις την αναζήτηση, ή άφησε «Όλα». "
+                                  "Κρυπτονομίσματα: γράψε π.χ. BTC ή ETH (τιμή σε €).")
 ex = None if ex_choice == ALL else _EX[ex_labels.index(ex_choice) - 1]
 
 if "open_ticker" in st.session_state:                      # ήρθε από άλλη σελίδα (Αγορές, Προτάσεις…)
@@ -251,7 +264,7 @@ def draw_panel(fig, ticker, cdf, interval, log):
         if items:
             st.markdown("**Τα σχέδιά σου σε αυτό το σύμβολο**")
             labels = {f"{k + 1}. {txt}": (t, i) for k, (t, i, txt) in enumerate(items)}
-            pick = st.multiselect("Επίλεξε για διαγραφή", list(labels), key=f"draw_del_{ticker}")
+            pick = st.multiselect("Επίλεξε για διαγραφή", list(labels), key=f"draw_del_{ticker}", placeholder="Διάλεξε σχέδια…")
             c1, c2, c3 = st.columns([2, 2, 3])
             if c1.button("🗑️ Διαγραφή επιλεγμένων", disabled=not pick):
                 rm = {labels[p] for p in pick}
@@ -285,6 +298,9 @@ def draw_panel(fig, ticker, cdf, interval, log):
 RISK = {"Συντηρητικό (15%)": 0.15, "Μέτριο (20%)": 0.20, "Επιθετικό (25%)": 0.25}
 if legal.public_mode():          # δημόσια σελίδα: ίδιο γενικό μοντέλο για όλους, όχι εξατομίκευση
     target_vol = F.DEFAULT_TARGET_VOL
+elif SIMPLE:
+    uistate.bind("analyze", {"risk": ("Μέτριο (20%)", list(RISK))})
+    target_vol = RISK.get(st.session_state.get("risk"), 0.20)
 else:
     uistate.bind("analyze", {"risk": ("Μέτριο (20%)", list(RISK))})
     risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), key="risk",
@@ -324,7 +340,7 @@ if fc.get("crypto"):
             "Προτεινόμενο όριο: έως 5–10% του συνολικού σου χαρτοφυλακίου σε κρύπτο." +
             ("" if CR.tested(ticker) else " ⚠️ Οι κανόνες ελέγχθηκαν μόνο σε **BTC και ETH**: για αυτό το νόμισμα δεν υπάρχει "
                                           "απόδειξη και ο κίνδυνος κατάρρευσης είναι πολύ μεγαλύτερος."))
-if (date.today() - date.fromisoformat(fc["date"])).days > 7:
+if (_today() - date.fromisoformat(fc["date"])).days > 7:
     st.warning("⚠️ Τα τελευταία δεδομένα είναι πάνω από μία εβδομάδα παλιά (μετοχή σε αναστολή ή εκτός διαπραγμάτευσης;). "
                "Η πρόγνωση μπορεί να μην ισχύει.")
 m1, m2, m3, m4 = st.columns(4)
@@ -362,13 +378,15 @@ with m1:
 m2.metric(POS_LABEL, f"{fc['exposure']:.0%}", fc["action"], delta_color="off", delta_arrow="off",
           help="Το ποσοστό έκθεσης που βγάζει το μοντέλο στόχευσης ρίσκου (ελεγμένο σε δεδομένα που δεν είχε δει). "
                "Είναι εκτίμηση μοντέλου, ίδια για όλους με το ίδιο προφίλ, όχι προσωπική σύσταση.")
-m3.metric("Κίνδυνος πτώσης >10% (20 ημ.)", F.risk_text(fc['drop_risk']), fc["drop_risk_label"], delta_color="off", delta_arrow="off")
-m4.metric("Μεταβλητότητα", f"{fc['vol']:.0%}", "ετησίως", delta_color="off", delta_arrow="off")
-if next_e and (pd_days := (next_e - date.today()).days) <= 30:
+m3.metric("Κίνδυνος πτώσης >10% (20 ημ.)", F.risk_text(fc['drop_risk']), fc["drop_risk_label"], delta_color="off",
+          delta_arrow="off", help=glossary.short("Κίνδυνος πτώσης"))
+m4.metric("Μεταβλητότητα", f"{fc['vol']:.0%}", "ετησίως", delta_color="off", delta_arrow="off",
+          help=glossary.short("Μεταβλητότητα"))
+if next_e and (pd_days := (next_e - _today()).days) <= 30:
     st.warning(f"📅 Ανακοίνωση αποτελεσμάτων σε {pd_days} ημέρες ({next_e:%d/%m}). Γύρω από τα αποτελέσματα "
                "οι κινήσεις είναι συχνά μεγαλύτερες από το εύρος της πρόγνωσης.")
 
-st.caption(legal.disclosure(fc["date"]))
+legal.show_disclosure(fc["date"])
 ks = stats(ticker, df)
 qtype = (ks.get("Θεμελιώδη", {}) or {}).get("Τύπος") or ("CRYPTOCURRENCY" if fc.get("crypto") else "EQUITY")
 is_fund = qtype in ("ETF", "MUTUALFUND")
@@ -378,9 +396,26 @@ extra = ["🧺 ETF: σύνθεση & κόστος"] if is_fund else ([] if qtype
 is_gr = ticker.upper().endswith(".AT")
 if is_gr:
     extra = extra + ["🇬🇷 Ανακοινώσεις ΧΑ"]
-tabs_ = st.tabs(names_ + extra + ["💬 Κοινότητα"])
-tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
-tab_extra, tab_comm = tabs_[4:-1], tabs_[-1]
+if SIMPLE:
+    # απλή προβολή: 4 καρτέλες (+ ανακοινώσεις ΧΑ)· τα υπόλοιπα σε ένα «Περισσότερα» στο τέλος
+    adv_titles = [x for x in extra if x != "🇬🇷 Ανακοινώσεις ΧΑ"]
+    tabs_ = st.tabs(names_ + (["🇬🇷 Ανακοινώσεις ΧΑ"] if is_gr else []))
+    tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
+    _adv = st.expander("➕ Περισσότερα: " + ", ".join(t.split(" ", 1)[1] for t in adv_titles + ["💬 Κοινότητα"])
+                       + " (ή άλλαξε σε «Προχωρημένη» προβολή)")
+    tab_extra = []
+    for t in adv_titles:
+        c = _adv.container(border=True)
+        c.markdown(f"##### {t}")
+        tab_extra.append(c)
+    if is_gr:
+        tab_extra.append(tabs_[4])
+    tab_comm = _adv.container(border=True)
+    tab_comm.markdown("##### 💬 Κοινότητα")
+else:
+    tabs_ = st.tabs(names_ + extra + ["💬 Κοινότητα"])
+    tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
+    tab_extra, tab_comm = tabs_[4:-1], tabs_[-1]
 
 # ------------------------- διάγραμμα -------------------------
 WIN = {"3Μ": 0.25, "6Μ": 0.5, "1Ε": 1, "2Ε": 2, "5Ε": 5, "Όλα": None}
@@ -389,15 +424,30 @@ uistate.bind("analyze", {"iv": ("Ημέρα", list(M.INTERVALS)), "kind": (PL.KI
                          "pnl": (["Όγκος", "Προτεινόμενη θέση"], PL.PANELS), "win": ("1Ε", list(WIN)),
                          "tf": ("Ημέρα", None), "fin_per": ("Ετήσια", ["Ετήσια", "Τριμηνιαία"])})
 with tab_chart:
-    k1, k2, k3 = st.columns([3, 2, 1])
-    interval = k1.segmented_control("Διάστημα κεριού", list(M.INTERVALS), key="iv") or "Ημέρα"
-    kind = k2.selectbox("Τύπος", PL.KINDS, key="kind")
-    log = k3.toggle("Λογαριθμική", key="log")
-    intraday = isinstance(M.INTERVALS[interval], tuple)
-    k4, k5, k6 = st.columns([3, 3, 2])
-    overlays = k4.multiselect("Δείκτες στην τιμή", PL.OVERLAYS, key="ovl")
-    panels = k5.multiselect("Πάνελ κάτω", PL.PANELS, key="pnl")
-    win_lab = k6.selectbox("Εύρος", list(WIN), key="win", disabled=intraday)
+    if SIMPLE:
+        # απλή προβολή: ημερήσια κεριά, μέσοι όροι 50/200, πρόγνωση· ο χρήστης διαλέγει μόνο εύρος και RSI
+        s1, s2 = st.columns([1, 1], vertical_alignment="bottom")
+        win_lab = s1.segmented_control("Περίοδος", list(WIN), key="win") or "1Ε"
+        rsis = s2.pills("Δείκτες κάτω από το διάγραμμα", ["RSI 14", "RSI 7", "Stoch RSI"], selection_mode="multi",
+                        key="simple_rsi",
+                        help="RSI 14: το κλασικό (όρια 70/30). RSI 7: πιο γρήγορο (όρια 80/20). Stoch RSI: το πιο "
+                             "γρήγορο (όρια 80/20). Μπορείς να βάλεις όσα θέλεις μαζί.") or []
+        interval, kind, log, intraday = "Ημέρα", PL.KINDS[0], False, False
+        overlays = ["SMA 50", "SMA 200", "Πρόγνωση 20 ημ."]
+        panels = (["Όγκος"] + (["RSI"] if "RSI 14" in rsis else []) + (["RSI 7"] if "RSI 7" in rsis else [])
+                  + (["Stoch RSI"] if "Stoch RSI" in rsis else []))
+        st.caption("Πορτοκαλί/μπλε γραμμές: μέσοι όροι 200 και 50 ημερών · σκιασμένη ζώνη δεξιά: πού εκτιμά το "
+                   "μοντέλο ότι θα είναι η τιμή σε 20 ημέρες.")
+    else:
+        k1, k2, k3 = st.columns([3, 2, 1])
+        interval = k1.segmented_control("Διάστημα κεριού", list(M.INTERVALS), key="iv") or "Ημέρα"
+        kind = k2.selectbox("Τύπος", PL.KINDS, key="kind", help=glossary.short("Κεριά"))
+        log = k3.toggle("Λογαριθμική", key="log")
+        intraday = isinstance(M.INTERVALS[interval], tuple)
+        k4, k5, k6 = st.columns([3, 3, 2])
+        overlays = k4.multiselect("Δείκτες στην τιμή", PL.OVERLAYS, key="ovl", help=glossary.overlays_help())
+        panels = k5.multiselect("Πάνελ κάτω", PL.PANELS, key="pnl", help=glossary.panels_help())
+        win_lab = k6.selectbox("Εύρος", list(WIN), key="win", disabled=intraday)
     try:
         if intraday:
             cdf = intraday_data(ticker, interval)
@@ -410,11 +460,18 @@ with tab_chart:
             window = None if WIN[win_lab] is None else int(WIN[win_lab] * ANN)
         fig = PL.pro_chart(cdf, ticker, fc if interval == "Ημέρα" else None, kind, overlays, panels, log,
                            intraday, window, crypto=bool(fc.get("crypto")))
-        draw_panel(fig, ticker, cdf, interval, log)
+        if st.session_state.get("classic_chart"):
+            drawchart.apply(fig, db.get_drawings(user["id"], ticker))   # τα σχέδια φαίνονται, χωρίς επεξεργασία
+            st.plotly_chart(fig, width="stretch", config=PL.CHART_CONFIG)
+        else:
+            draw_panel(fig, ticker, cdf, interval, log)
+        st.toggle("Δεν βλέπεις κεριά στο διάγραμμα; Δείξ' το με τον απλό τρόπο (χωρίς τα κουμπιά σχεδίασης)",
+                  key="classic_chart")
         st.caption("🖱️ Σύρε για μετακίνηση, ροδέλα για zoom, διπλό κλικ για επαναφορά. Τα σχέδιά σου "
                    "**σώζονται αυτόματα** (ανά σύμβολο) και ξαναεμφανίζονται όποτε το ανοίξεις." +
                    (" Ενδοημερήσια: το τελευταίο κερί είναι ζωντανό· η πρόγνωση και η θέση βγαίνουν μόνο από ημερήσια."
                     if intraday else ""))
+        glossary.expander()
     except Exception as e:
         st.error(f"Δεν ήταν δυνατή η δημιουργία του διαγράμματος: {e}")
         fig = PL.pro_chart(df, ticker, fc, window=ANN)
@@ -437,6 +494,7 @@ with tab_tech:
     st.caption("Σε στυλ «πίνακα σημάτων»: πόσοι κινητοί μέσοι και ταλαντωτές δείχνουν αγορά ή πώληση. "
                "⚠️ **Ενημερωτικό:** στους ελέγχους μας (39 θεωρίες, 2014–2026) τέτοια σήματα **δεν προέβλεψαν** "
                "την κατεύθυνση. Η απόφαση της εφαρμογής είναι η **Προτεινόμενη θέση**.")
+    glossary.expander(keys=["SMA", "EMA", "RSI", "RSI 7", "Stoch RSI", "MACD", "Stochastic", "Bollinger", "Pivot"])
     frames = {"Ημέρα": df, "Εβδομάδα": TA.resample(df, "W"), "Μήνας": TA.resample(df, "ME")}
     try:
         frames = {"1 ώρα": intraday_data(ticker, "1 ώρα"), **frames}
@@ -499,6 +557,8 @@ with tab_tech:
 
 # ------------------------- πρόγνωση -------------------------
 with tab_fc:
+    glossary.expander("📖 Τι σημαίνουν θέση, εύρος, κίνδυνος;", ["Προτεινόμενη θέση", "Εύρος 68% / 95%",
+                                                               "Κίνδυνος πτώσης", "Μεταβλητότητα"])
     _cl = cost_line(user["id"], ticker, 1000.0, float(last.Close))
     if _cl:
         st.caption("💶 " + _cl + " · σύγκριση όλων στη σελίδα «Προμήθειες»")

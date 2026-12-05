@@ -77,6 +77,18 @@ def disclosure(data_date: str | None = None, source: str = "Yahoo Finance") -> s
             "και δήλωση συμφερόντων: σελίδα «Νομικά».")
 
 
+def show_disclosure(data_date: str | None = None, source: str = "Yahoo Finance", extra: str = "") -> None:
+    """Η γνωστοποίηση σε μία σύντομη γραμμή (ταυτότητα, ώρα, πηγή, «όχι συμβουλή») + «Περισσότερα» με όλο το κείμενο."""
+    import streamlit as st
+    op = operator()["name"]
+    ts = datetime.now(TZ).strftime("%d/%m/%Y %H:%M")
+    dd = f" έως {data_date}" if data_date else ""
+    c1, c2 = st.columns([4, 1], vertical_alignment="center")
+    c1.caption(f"ℹ️ Αυτόματη εκτίμηση μοντέλου ({op}) · {ts} · {source}{dd} · **όχι επενδυτική συμβουλή**{extra}")
+    with c2.popover("Περισσότερα", width="stretch"):
+        st.caption(disclosure(data_date, source))
+
+
 ALERT_FOOTER = "Αυτόματο αποτέλεσμα μοντέλου, όχι επενδυτική συμβουλή. Λεπτομέρειες: σελίδα «Νομικά»."
 
 

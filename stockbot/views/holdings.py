@@ -93,7 +93,7 @@ with tab_view:
     else:
         risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), default="Μέτριο (20%)") or "Μέτριο (20%)"
         tv = RISK[risk_choice]
-    st.caption(legal.disclosure())
+    legal.show_disclosure()
     with st.spinner("Φόρτωση τιμών…"):
         data = load_many(tuple(sorted({h["ticker"] for h in H})))
     my_broker = broker_for_user(user["id"])

@@ -258,6 +258,5 @@ with tab_news:
                     unsafe_allow_html=True)
 
 st.divider()
-st.caption(legal.disclosure(datetime.now(X.TZ).strftime("%d/%m/%Y"),
-                            source=f"Yahoo Finance (τιμές, καθυστέρηση {X.DELAY_MIN}'), {X.SOURCE} (ανακοινώσεις, αργίες)"))
+legal.show_disclosure(datetime.now(X.TZ).strftime("%d/%m/%Y"), source=f"Yahoo Finance (καθυστέρηση {X.DELAY_MIN}'), {X.SOURCE}")
 uistate.persist("athex")

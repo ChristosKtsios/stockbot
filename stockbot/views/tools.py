@@ -20,9 +20,17 @@ tabs = st.tabs(["💱 Νομίσματα", "🧮 Κέρδος/ζημιά", "📐
                 "⚖️ Σύγκριση", "🗂️ Ιστορικά δεδομένα"])
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)          # ισοτιμίες: ανανέωση κάθε λεπτό
 def fx_hist(b, q):
-    return M.fx_rate(b, q, "1y")
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return M.fx_rate(b, q, "1y"), datetime.now(ZoneInfo("Europe/Athens"))
+
+
+@st.cache_data(ttl=3600, show_spinner=False)         # η ΕΚΤ αλλάζει μία φορά τη μέρα
+def ecb_rates():
+    import ecb
+    return ecb.fetch()
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -52,20 +60,43 @@ with tabs[0]:
     b = c2.selectbox("Από", CCY, key="fx_b")
     c3.markdown("<div style='text-align:center;padding-top:2rem'>→</div>", unsafe_allow_html=True)
     q = c4.selectbox("Σε", CCY, key="fx_q")
-    h = fx_hist(b, q)
-    if h is None or h.empty:
-        st.warning("Δεν βρέθηκε ισοτιμία αυτή τη στιγμή.")
+    import ecb
+    h, fx_at = fx_hist(b, q)
+    ecb_day, ecb_all = ecb_rates()
+    official = ecb.cross(ecb_all, b, q)
+    live = None if h is None or h.empty else float(h.Close.iloc[-1])
+    verdict, diff = ecb.check(live, official)
+    if b == q:
+        rate, src = 1.0, "ίδιο νόμισμα"
+    elif verdict == "ok":
+        rate, src = live, f"τιμή αγοράς (Yahoo Finance) · ανάγνωση {fx_at:%H:%M:%S} · ✅ ελέγχθηκε με την ΕΚΤ"
+    elif verdict == "suspect":
+        rate, src = official, f"επίσημη ισοτιμία ΕΚΤ {ecb_day}"
+        st.error(f"⚠️ Η τιμή της αγοράς ({live:,.4f}) διαφέρει {diff:+.1%} από την επίσημη της ΕΚΤ — "
+                 "πιθανό λάθος της πηγής. Δείχνουμε την επίσημη τιμή της ΕΚΤ μέχρι να διορθωθεί.")
+    elif live is not None:
+        rate, src = live, f"τιμή αγοράς (Yahoo Finance) · ανάγνωση {fx_at:%H:%M:%S} · η ΕΚΤ δεν απάντησε για έλεγχο"
+    elif official is not None:
+        rate, src = official, f"επίσημη ισοτιμία ΕΚΤ {ecb_day} (η ζωντανή τιμή δεν είναι διαθέσιμη τώρα)"
     else:
-        rate = float(h.Close.iloc[-1])
+        rate = None
+    if rate is None:
+        st.warning("Δεν βρέθηκε ισοτιμία αυτή τη στιγμή από καμία πηγή — δοκίμασε σε λίγο. Δεν δείχνουμε αριθμό "
+                   "που δεν μπορούμε να επιβεβαιώσουμε.")
+    else:
         st.metric(f"{num(amt)} {b} =", f"{num(amt * rate)} {q}", f"1 {b} = {rate:,.4f} {q}", delta_color="off",
                   delta_arrow="off")
+        st.caption(f"Πηγή: {src}. Ανανεώνεται κάθε λεπτό. Η τράπεζα/πλατφόρμα σου χρεώνει λίγο χειρότερη "
+                   "ισοτιμία (spread, π.χ. Trading 212 +0,15%).")
+        if official is not None and b != q:
+            st.caption(f"🏛️ Επίσημη ισοτιμία αναφοράς ΕΚΤ ({ecb_day}): 1 {b} = {official:,.4f} {q}")
+    if h is not None and not h.empty and verdict != "suspect":
         w = h.tail(5)
         r1, r2, r3 = st.columns(3)
         r1.metric("Εύρος 7 ημερών", f"{w.Low.min():,.4f} – {w.High.max():,.4f}")
         r2.metric("Εύρος 52 εβδομάδων", f"{h.Low.min():,.4f} – {h.High.max():,.4f}")
-        r3.metric("Μεταβολή 1 έτους", f"{rate / float(h.Close.iloc[0]) - 1:+.2%}")
+        r3.metric("Μεταβολή 1 έτους", f"{live / float(h.Close.iloc[0]) - 1:+.2%}")
         st.line_chart(h.Close.rename(f"{b}/{q}"), height=220)
-        st.caption("Ισοτιμία αγοράς. Οι πλατφόρμες χρεώνουν επιπλέον μετατροπή (π.χ. Trading 212 0,15%).")
 
 # ------------------------------ 2. κέρδος / ζημιά ------------------------------
 with tabs[1]:
