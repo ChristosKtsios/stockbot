@@ -60,10 +60,6 @@ def etf_c(ticker):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def headlines(ticker):
-    return M.news(ticker)
-
-
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def earnings(t):
     return A.next_earnings(t)
@@ -390,7 +386,7 @@ legal.show_disclosure(fc["date"])
 ks = stats(ticker, df)
 qtype = (ks.get("Θεμελιώδη", {}) or {}).get("Τύπος") or ("CRYPTOCURRENCY" if fc.get("crypto") else "EQUITY")
 is_fund = qtype in ("ETF", "MUTUALFUND")
-names_ = ["📈 Διάγραμμα", "🧭 Τεχνική περίληψη", "🔮 Πρόγνωση & θέση", "📰 Εταιρεία & ειδήσεις"]
+names_ = ["📈 Διάγραμμα", "🧭 Τεχνική περίληψη", "🔮 Πρόγνωση & θέση", "🏢 Εταιρεία"]
 extra = ["🧺 ETF: σύνθεση & κόστος"] if is_fund else ([] if qtype in ("CRYPTOCURRENCY", "INDEX", "CURRENCY", "FUTURE")
                                                        else ["📑 Οικονομικά", "🎯 Αναλυτές"])
 is_gr = ticker.upper().endswith(".AT")
@@ -400,7 +396,7 @@ if SIMPLE:
     # απλή προβολή: 4 καρτέλες (+ ανακοινώσεις ΧΑ)· τα υπόλοιπα σε ένα «Περισσότερα» στο τέλος
     adv_titles = [x for x in extra if x != "🇬🇷 Ανακοινώσεις ΧΑ"]
     tabs_ = st.tabs(names_ + (["🇬🇷 Ανακοινώσεις ΧΑ"] if is_gr else []))
-    tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
+    tab_chart, tab_tech, tab_fc, tab_co = tabs_[:4]
     _adv = st.expander("➕ Περισσότερα: " + ", ".join(t.split(" ", 1)[1] for t in adv_titles + ["💬 Κοινότητα"])
                        + " (ή άλλαξε σε «Προχωρημένη» προβολή)")
     tab_extra = []
@@ -414,7 +410,7 @@ if SIMPLE:
     tab_comm.markdown("##### 💬 Κοινότητα")
 else:
     tabs_ = st.tabs(names_ + extra + ["💬 Κοινότητα"])
-    tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
+    tab_chart, tab_tech, tab_fc, tab_co = tabs_[:4]
     tab_extra, tab_comm = tabs_[4:-1], tabs_[-1]
 
 # ------------------------- διάγραμμα -------------------------
@@ -592,8 +588,8 @@ with tab_fc:
     st.caption("Με προμήθεια 0,1% ανά αλλαγή. Τα μετρητά εκτός αγοράς υπολογίζονται με 0% τόκο. "
                "Οι αποδόσεις του παρελθόντος δεν εγγυώνται τις μελλοντικές.")
 
-# ------------------------- εταιρεία & ειδήσεις -------------------------
-with tab_news:
+# ------------------------- εταιρεία -------------------------
+with tab_co:
     fund = ks.get("Θεμελιώδη", {})
     if fund:
         f_cols = st.columns(4)
@@ -613,13 +609,6 @@ with tab_news:
                     st.markdown(f"[{fund['Ιστοσελίδα']}]({fund['Ιστοσελίδα']})")
     else:
         st.caption("Δεν υπάρχουν θεμελιώδη στοιχεία για αυτό το σύμβολο.")
-    st.markdown("#### 📰 Τελευταίες ειδήσεις")
-    nw = headlines(ticker)
-    if not nw:
-        st.caption("Δεν βρέθηκαν ειδήσεις.")
-    for n in nw:
-        when = f" · {n['when']:%d/%m %H:%M}" if n["when"] is not None and n["when"] == n["when"] else ""
-        st.markdown(f"**[{n['title']}]({n['url']})**  \n<small>{n['source']}{when}</small>", unsafe_allow_html=True)
 
 # ------------------------- οικονομικά / αναλυτές / ETF -------------------------
 def _money(v):
@@ -719,7 +708,6 @@ if is_fund:
 if is_gr:
     with tab_extra[-1]:
         import athex as X
-        import news as NW
 
         @st.cache_data(ttl=600, show_spinner=False)
         def _gr_feed(kind):
@@ -730,35 +718,21 @@ if is_gr:
                 pass
             return items
 
-        @st.cache_data(ttl=600, show_spinner=False)
-        def _gr_news():
-            return NW.fetch("🇬🇷 Ελλάδα", limit=80)
-
         _gn = db.get_athex_names().get(ticker.upper(), "") or X.SEED.get(ticker.upper(), "")
         _names = [n for n in (_gn, name) if n]
         stt = X.status()
         st.caption(f"{'🟢' if stt['open'] else '⚪'} Χρηματιστήριο Αθηνών: {stt['text']}")
-        a1, a2 = st.columns(2)
-        with a1:
-            st.markdown("**📢 Ανακοινώσεις & εταιρικές πράξεις** (Euronext Athens)")
-            mine = X.for_symbol(_gr_feed("announcements") + _gr_feed("corporate"), ticker, _names)
-            mine.sort(key=lambda i: i["when"] if pd.notna(i["when"]) else pd.Timestamp(0, tz=X.TZ), reverse=True)
-            if not mine:
-                st.caption("Καμία ανακοίνωση στις πιο πρόσφατες του χρηματιστηρίου.")
-            for i in mine[:20]:
-                tag = "💶 " if X.is_distribution(i) else ""
-                st.markdown(f"- {tag}[{i['title']}]({i['url']}) · <span style='color:#777'>"
-                            f"{i['when'].strftime('%d/%m %H:%M') if pd.notna(i['when']) else ''}</span>" + (f" · [PDF]({i['pdf']})" if i.get("pdf") else ""),
-                            unsafe_allow_html=True)
-            st.markdown("[Όλες οι ανακοινώσεις εισηγμένων ↗](https://athens.euronext.com/en/more-options/announcements-companies)")
-        with a2:
-            st.markdown("**📰 Ελληνικές ειδήσεις για την εταιρεία**")
-            hits = X.news_for(_gr_news(), _names)
-            if not hits:
-                st.caption("Καμία πρόσφατη είδηση στο Capital.gr, ΟΤ, Ναυτεμπορική.")
-            for n_ in hits[:15]:
-                st.markdown(f"- [{n_['title']}]({n_['url']}) · <span style='color:#777'>{n_['source']}</span>",
-                            unsafe_allow_html=True)
+        st.markdown("**📢 Ανακοινώσεις & εταιρικές πράξεις** (Euronext Athens)")
+        mine = X.for_symbol(_gr_feed("announcements") + _gr_feed("corporate"), ticker, _names)
+        mine.sort(key=lambda i: i["when"] if pd.notna(i["when"]) else pd.Timestamp(0, tz=X.TZ), reverse=True)
+        if not mine:
+            st.caption("Καμία ανακοίνωση στις πιο πρόσφατες του χρηματιστηρίου.")
+        for i in mine[:20]:
+            tag = "💶 " if X.is_distribution(i) else ""
+            st.markdown(f"- {tag}[{i['title']}]({i['url']}) · <span style='color:#777'>"
+                        f"{i['when'].strftime('%d/%m %H:%M') if pd.notna(i['when']) else ''}</span>" + (f" · [PDF]({i['pdf']})" if i.get("pdf") else ""),
+                        unsafe_allow_html=True)
+        st.markdown("[Όλες οι ανακοινώσεις εισηγμένων ↗](https://athens.euronext.com/en/more-options/announcements-companies)")
         st.page_link("views/athex.py", label="Όλο το Χρηματιστήριο Αθηνών", icon=":material/flag:")
 
 with tab_comm:

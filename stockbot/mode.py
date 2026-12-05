@@ -15,7 +15,7 @@ def current() -> str:
 
 
 def is_simple() -> bool:
-    return current() == SIMPLE
+    return False          # μία προβολή για όλους: η πλήρης (προχωρημένη)
 
 
 def selector() -> None:

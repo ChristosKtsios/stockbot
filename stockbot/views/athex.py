@@ -8,14 +8,13 @@ import athex as X
 import db
 import legal
 import market as M
-import news
 import plotting
 import uistate
 
 user = st.session_state.user
 st.title("🇬🇷 Χρηματιστήριο Αθηνών")
 
-uistate.bind("athex", {"ax_auto": (True, None), "ax_sort": ("Κεφαλαιοποίηση", None), "ax_sector": ("Όλοι", None)})
+uistate.bind("athex", {"ax_sort": ("Κεφαλαιοποίηση", None), "ax_sector": ("Όλοι", None)})
 
 
 # ------------------------------ δεδομένα (με cache) ------------------------------
@@ -42,11 +41,6 @@ def feed(kind: str):
     except Exception:
         pass
     return items
-
-
-@st.cache_data(ttl=600, show_spinner=False)
-def greek_news():
-    return news.fetch("🇬🇷 Ελλάδα", limit=80)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -110,11 +104,12 @@ def item_list(items: list[dict], key: str, n: int = 40):
 stt = X.status()
 (st.success if stt["open"] else st.info)(f"**{'🟢' if stt['open'] else '⚪'} {stt['text']}**  ·  "
                                         f"Συνεδρίαση {X.OPEN:%H:%M}–{X.CLOSE:%H:%M} (ώρα Ελλάδας)")
-auto = st.toggle("🔄 Αυτόματη ανανέωση κάθε λεπτό (όσο είναι ανοιχτή η σελίδα)", key="ax_auto")
+auto = True          # ανανέωση πάντα κάθε λεπτό
+st.caption("🟢 Οι τιμές ανανεώνονται μόνες τους κάθε λεπτό (η πηγή δίνει τις μετοχές της Αθήνας με ~15 λεπτά καθυστέρηση).")
 
-tab_mkt, tab_all, tab_ann, tab_div, tab_cal, tab_news = st.tabs(
+tab_mkt, tab_all, tab_ann, tab_div, tab_cal = st.tabs(
     ["📊 Αγορά", "📋 Όλες οι μετοχές", "📢 Ανακοινώσεις", "💶 Μερίσματα & εταιρικές πράξεις",
-     "📅 Αργίες & ώρες", "📰 Ειδήσεις εταιρειών"])
+     "📅 Αργίες & ώρες"])
 
 
 @st.fragment(run_every=60 if auto else None)
@@ -240,22 +235,6 @@ with tab_cal:
         st.markdown("**Φόρος πώλησης μετοχών:** 0,1% στην αξία πώλησης.")
         st.page_link("views/calendars.py", label="Ημερολόγιο αποτελεσμάτων & μερισμάτων για τις μετοχές σου",
                      icon=":material/event:")
-
-with tab_news:
-    st.caption("Ειδήσεις από Capital.gr, Οικονομικό Ταχυδρόμο και Ναυτεμπορική για συγκεκριμένη εταιρεία.")
-    df, _ = stocks()
-    names_gr = gr_names()
-    opts = sorted(set(X.SEED) | set(df["Σύμβολο"]) if len(df) else set(X.SEED))
-    pick = st.selectbox("Εταιρεία", opts, key="ax_news_sym",
-                        format_func=lambda s: f"{s.removesuffix('.AT')} – {names_gr.get(s) or X.SEED.get(s, '')}")
-    en = df.loc[df["Σύμβολο"] == pick, "Όνομα"].tolist() if len(df) else []
-    hits = X.news_for(greek_news(), [names_gr.get(pick, ""), X.SEED.get(pick, ""), *en])
-    if not hits:
-        st.info("Δεν βρέθηκαν πρόσφατες ειδήσεις για αυτή την εταιρεία στις ελληνικές πηγές.")
-    for n in hits[:30]:
-        st.markdown(f"- [{n['title']}]({n['url']}) · <span style='color:#777'>{n['source']}"
-                    f"{' · ' + n['when'].strftime('%d/%m %H:%M') if n.get('when') is not None else ''}</span>",
-                    unsafe_allow_html=True)
 
 st.divider()
 legal.show_disclosure(datetime.now(X.TZ).strftime("%d/%m/%Y"), source=f"Yahoo Finance (καθυστέρηση {X.DELAY_MIN}'), {X.SOURCE}")

@@ -77,15 +77,14 @@ def table(q, key):
 all_syms = tuple(s for g in M.GROUPS.values() for s, _ in g)
 names = {s: n for g in M.GROUPS.values() for s, n in g}
 
-uistate.bind("markets", {"auto_refresh": (True, None), "mk_uni": ("🇺🇸 Dow Jones 30", None)})
-auto = st.toggle("🔄 Αυτόματη ανανέωση κάθε λεπτό", key="auto_refresh",
-                 help="Ανανεώνει τις τιμές χωρίς να ξαναφορτώνεις τη σελίδα (με την καθυστέρηση της πηγής).")
+uistate.bind("markets", {"mk_uni": ("🇺🇸 Dow Jones 30", None)})
+auto = True          # οι τιμές ανανεώνονται πάντα μόνες τους κάθε λεπτό
 
 
 @st.fragment(run_every=60 if auto else None)
 def live_board():
     data = load(all_syms) if not auto else load_live(all_syms)
-    st.caption(("🟢 Αυτόματη ανανέωση ενεργή · " if auto else "⏸️ Αυτόματη ανανέωση κλειστή · ")
+    st.caption("🟢 Οι τιμές ανανεώνονται μόνες τους κάθε λεπτό · "
                + f"τελευταία ανάγνωση τιμών {datetime.now(ATH):%H:%M:%S} (ώρα Ελλάδας)")
     # μικρή «ταινία» με τα σημαντικότερα
     strip = ["^GSPC", "^IXIC", "^STOXX50E", "GD.AT", "BTC-EUR", "EURUSD=X", "GC=F"]
