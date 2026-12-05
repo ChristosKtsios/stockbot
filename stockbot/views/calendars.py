@@ -2,6 +2,8 @@
 import pandas as pd
 import streamlit as st
 
+import uistate
+
 import db
 import market as M
 from universes import UNIVERSES
@@ -19,17 +21,32 @@ def info(tickers: tuple):
 
 mine = sorted(set(db.get_watchlist(user["id"])) | {h["ticker"] for h in db.list_holdings(user["id"])})
 opts = (["⭐ Η λίστα μου & οι μετοχές μου"] if mine else []) + list(UNIVERSES)
-src = st.selectbox("Μετοχές", opts)
+uistate.bind("calendars", {"cal_src": (opts[0], None), "cal_days": ("30 ημέρες", ["7 ημέρες", "30 ημέρες", "90 ημέρες"])})
+uistate.ensure("cal_src", opts, opts[0])
+src = st.selectbox("Μετοχές", opts, key="cal_src")
 tickers = mine if src.startswith("⭐") else UNIVERSES[src]["tickers"]
 tickers = tuple(t for t in tickers if "-" not in t or "." in t)[:60]          # χωρίς κρύπτο
-days = st.segmented_control("Επόμενες", ["7 ημέρες", "30 ημέρες", "90 ημέρες"], default="30 ημέρες") or "30 ημέρες"
+days = st.segmented_control("Επόμενες", ["7 ημέρες", "30 ημέρες", "90 ημέρες"], key="cal_days") or "30 ημέρες"
 horizon = pd.Timestamp.today().normalize() + pd.Timedelta(days=int(days.split()[0]))
 today = pd.Timestamp.today().normalize()
 
 with st.spinner(f"Φόρτωση ημερολογίου για {len(tickers)} μετοχές…"):
     D = info(tickers)
 
-tab_e, tab_d = st.tabs(["📊 Αποτελέσματα", "💶 Μερίσματα"])
+tab_e, tab_d, tab_m = st.tabs(["📊 Αποτελέσματα", "💶 Μερίσματα", "🏦 Οικονομικό (ΕΚΤ / Fed)"])
+with tab_m:
+    import macro_calendar as MC
+    ev = MC.upcoming(int(days.split()[0]) if days != "7 ημέρες" else 7)
+    if not ev:
+        st.info("Καμία απόφαση κεντρικής τράπεζας σε αυτό το διάστημα.")
+    else:
+        st.dataframe(pd.DataFrame([{"Ημερομηνία": e[0], "Τράπεζα": e[1], "Γεγονός": e[2], "Ώρα": e[3],
+                                    "Σε ημέρες": (pd.Timestamp(e[0]) - today).days, "Πηγή": e[4]} for e in ev]),
+                     hide_index=True, width="stretch",
+                     column_config={"Ημερομηνία": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                                    "Πηγή": st.column_config.LinkColumn(display_text="επίσημο ημερολόγιο")})
+    st.caption(f"Οι αποφάσεις επιτοκίων κινούν συχνά όλη την αγορά. Επίσημα χρονοδιαγράμματα ΕΚΤ και Fed "
+               f"(έλεγχος {MC.CHECKED}). Στοιχεία όπως πληθωρισμός και ανεργία δεν περιλαμβάνονται ακόμα.")
 with tab_e:
     if "Αποτελέσματα" in D:
         E = D.dropna(subset=["Αποτελέσματα"])
@@ -58,4 +75,5 @@ with tab_d:
                                     "Μερισματική απόδοση": st.column_config.NumberColumn(format="percent")})
     st.caption("Για να πάρεις το μέρισμα πρέπει να έχεις τη μετοχή **πριν** την ημέρα αποκοπής. Την ημέρα αποκοπής "
                "η τιμή πέφτει περίπου όσο το μέρισμα, άρα δεν είναι «δωρεάν χρήματα».")
-st.caption("Το οικονομικό ημερολόγιο (επιτόκια, πληθωρισμός κ.λπ.) δεν περιλαμβάνεται: δεν υπάρχει αξιόπιστη δωρεάν πηγή.")
+
+uistate.persist("calendars")

@@ -9,6 +9,8 @@ from universes import UNIVERSES
 
 user = st.session_state.user
 st.title("💡 Προτάσεις μετοχών")
+import legal  # noqa: E402
+st.caption(legal.disclosure())
 st.caption("Κατάταξη μετοχών με το κριτήριο που έχει την ισχυρότερη τεκμηρίωση, με έλεγχο ρίσκου, σε "
            f"**{len(EXCHANGES)} χρηματιστήρια**. Είναι **ιδέες για περαιτέρω έρευνα**, όχι επενδυτική συμβουλή.")
 

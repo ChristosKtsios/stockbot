@@ -7,17 +7,21 @@ import db
 import crypto as CR
 from exchanges import CRYPTO, EXCHANGES, exchange_of, label
 import forecast as F
+import fundamentals as FU
+import legal
 import market as M
 import pandas as pd
 import plotting as PL
 import technicals as TA
+import drawchart
+import uistate
 from prefs import cost_line
 
 user = st.session_state.user
 ALL = "🌍 Όλα τα χρηματιστήρια"
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def load(ticker, period):
     return A.get_data(ticker, period)
 
@@ -28,7 +32,7 @@ def run_forecast(ticker, period, target_vol):
     return F.forecast(df, target_vol), F.backtest_exposure(df, target_vol), F.reliability(df)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def intraday_data(ticker, label):
     return M.intraday(ticker, label)
 
@@ -36,6 +40,21 @@ def intraday_data(ticker, label):
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def stats(ticker, _df):
     return M.key_stats(ticker, _df)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def financials_c(ticker, quarterly):
+    return FU.financials(ticker, quarterly)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def analysts_c(ticker):
+    return FU.analysts(ticker)
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def etf_c(ticker):
+    return FU.etf_info(ticker)
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -50,7 +69,14 @@ def earnings(t):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def search(q):
-    return A.search_ticker(q, max_results=20)
+    """Yahoo + ελληνικά ονόματα του ΧΑ (π.χ. «Πειραιώς», «ΔΕΗ», greeklish)."""
+    import athex as X
+    try:
+        gr = [(s, n, "ATH") for s, n in X.search(q, None, db.get_athex_names(), limit=8)]
+    except Exception:
+        gr = []
+    seen = {s for s, _, _ in gr}
+    return gr + [r for r in A.search_ticker(q, max_results=20) if r[0] not in seen]
 
 
 def looks_like_symbol(q: str) -> bool:
@@ -63,13 +89,15 @@ st.title("📊 Ανάλυση μετοχής")
 c1, c2 = st.columns([2, 3])
 _EX = EXCHANGES + [CRYPTO]
 ex_labels = [ALL] + [label(e) for e in _EX]
-ex_choice = c1.selectbox("Χρηματιστήριο", ex_labels,
+uistate.bind("analyze", {"ex_choice": (ALL, ex_labels)})
+ex_choice = c1.selectbox("Χρηματιστήριο", ex_labels, key="ex_choice",
                          help="Διάλεξε αγορά για να φιλτράρεις την αναζήτηση, ή άφησε «Όλα». "
                               "Κρυπτονομίσματα: γράψε π.χ. BTC ή ETH (τιμή σε €).")
 ex = None if ex_choice == ALL else _EX[ex_labels.index(ex_choice) - 1]
 
 if "open_ticker" in st.session_state:                      # ήρθε από άλλη σελίδα (Αγορές, Προτάσεις…)
     st.session_state["q_input"] = st.session_state.pop("open_ticker")
+uistate.bind("analyze", {"q_input": ("", None)})             # θυμάται το τελευταίο σύμβολο
 q = c2.text_input("Εταιρεία ή σύμβολο", key="q_input",
                   placeholder=f"π.χ. {ex.example if ex else 'OPAP.AT, Apple, Siemens'}")
 
@@ -93,14 +121,181 @@ if q.strip():
             opts = {f"{s} – {n}  ·  {exchange_of(s).country}": s for s, n, _ in results}
             ticker = opts[st.selectbox(f"Αποτελέσματα ({len(opts)})", list(opts))]
 
+
+# ------------------------- σχέδια χρήστη (ελεύθερα + με κουμπιά) -------------------------
+DRAW_KINDS = ["Οριζόντιο επίπεδο", "Γραμμή τάσης", "Ζώνη τιμών", "Σημείωση"]
+
+
+def _describe(s: dict) -> str:
+    lab = (s.get("label") or {}).get("text") or ""
+    t = s.get("type")
+    if t == "line" and s.get("xref") == "paper":
+        d = f"Επίπεδο {float(s['y0']):,.2f}"
+    elif t == "line":
+        d = f"Γραμμή {str(s.get('x0'))[:10]} → {str(s.get('x1'))[:10]}"
+    elif t == "rect" and s.get("xref") == "paper":
+        d = f"Ζώνη {min(float(s['y0']), float(s['y1'])):,.2f} – {max(float(s['y0']), float(s['y1'])):,.2f}"
+    elif t == "rect":
+        d = "Ορθογώνιο"
+    elif t == "circle":
+        d = "Κύκλος"
+    elif t == "path":
+        d = "Ελεύθερο σχέδιο"
+    else:
+        d = t or "Σχήμα"
+    if s.get("yref") not in (None, "y"):
+        d += " (κάτω πάνελ)"
+    return d + (f" · «{lab}»" if lab else "")
+
+
+def _log_notes(notes, to_log: bool):
+    """Στη λογαριθμική κλίμακα οι σημειώσεις του Plotly θέλουν log10(τιμή)· σώζουμε πάντα την πραγματική τιμή."""
+    import math
+    out = []
+    for n in notes:
+        n = dict(n)
+        if n.get("yref", "y") == "y" and isinstance(n.get("y"), (int, float)):
+            n["y"] = (math.log10(n["y"]) if n["y"] > 0 else n["y"]) if to_log else 10 ** n["y"]
+        out.append(n)
+    return out
+
+
+def draw_panel(fig, ticker, cdf, interval, log):
+    uid = user["id"]
+    d = db.get_drawings(uid, ticker)
+    # Πρώτα σώζουμε ό,τι άλλαξε ο χρήστης στο διάγραμμα (η τιμή του component υπάρχει ήδη στο session_state),
+    # ώστε το διάγραμμα που στέλνουμε πίσω να έχει τα νέα σχέδια και όχι τα παλιά.
+    val = st.session_state.get(f"dc_{ticker}")
+    sk = f"_dc_seq_{ticker}"
+    if val and val.get("seq") and val["seq"] != st.session_state.get(sk):     # νέα αλλαγή από το διάγραμμα
+        st.session_state[sk] = val["seq"]
+        new = {"shapes": val.get("shapes", []), "notes": _log_notes(val.get("notes", []), False) if log
+               else val.get("notes", [])}
+        if not drawchart.same(new, d):
+            try:
+                db.save_drawings(uid, ticker, new)
+                d = new
+                st.toast("Τα σχέδια αποθηκεύτηκαν", icon="💾")
+            except ValueError as e:
+                st.error(str(e))
+    shown = {"shapes": d.get("shapes", []), "notes": _log_notes(d.get("notes", []), True) if log else d.get("notes", [])}
+    drawchart.apply(fig, shown)
+    drawchart.chart(fig, key=f"dc_{ticker}", config=PL.CHART_CONFIG, uirevision=f"{ticker}|{interval}|{log}")
+
+    n_all = len(d.get("shapes", [])) + len(d.get("notes", []))
+    with st.expander(f"✏️ Σχέδια με κουμπιά ({n_all} αποθηκευμένα)", expanded=False):
+        st.caption("Δύο τρόποι: **ελεύθερα** με τα εργαλεία πάνω δεξιά στο διάγραμμα (γραμμή, ελεύθερο χέρι, "
+                   "ορθογώνιο, κύκλος, σβήσιμο) ή **με ακρίβεια** εδώ, γράφοντας τιμές. Όλα σώζονται αυτόματα.")
+        last_close = float(cdf["Close"].iloc[-1])
+        idx = cdf.index
+        d_end = pd.Timestamp(idx[-1]).date()
+        d_start = pd.Timestamp(idx[max(len(idx) - 60, 0)]).date()
+        st.session_state.setdefault("draw_kind", DRAW_KINDS[0])
+        what = st.segmented_control("Τι θέλεις να προσθέσεις;", DRAW_KINDS, key="draw_kind") or DRAW_KINDS[0]
+        with st.form(f"draw_form_{what}", clear_on_submit=False, border=True):
+            c1, c2 = st.columns([3, 1])
+            text = c1.text_input("Ετικέτα (προαιρετικά)" if what != "Σημείωση" else "Κείμενο σημείωσης",
+                                 max_chars=80)
+            color = c2.color_picker("Χρώμα", "#ff7f0e")
+            shape = note = None
+            if what == "Οριζόντιο επίπεδο":
+                price = st.number_input("Τιμή", value=round(last_close, 4), min_value=0.0, format="%.4f")
+                dash = st.selectbox("Στυλ", ["Συνεχής", "Διακεκομμένη", "Τελείες"])
+                shape = dict(type="line", xref="paper", x0=0, x1=1, yref="y", y0=price, y1=price,
+                             line=dict(color=color, width=2,
+                                       dash={"Συνεχής": "solid", "Διακεκομμένη": "dash", "Τελείες": "dot"}[dash]))
+            elif what == "Γραμμή τάσης":
+                a1, a2, a3, a4 = st.columns(4)
+                x0 = a1.date_input("Ημ/νία 1", d_start, format="DD/MM/YYYY")
+                y0 = a2.number_input("Τιμή 1", value=round(float(cdf["Close"].iloc[max(len(idx) - 60, 0)]), 4),
+                                     min_value=0.0, format="%.4f")
+                x1 = a3.date_input("Ημ/νία 2", d_end, format="DD/MM/YYYY")
+                y1 = a4.number_input("Τιμή 2", value=round(last_close, 4), min_value=0.0, format="%.4f")
+                ext = st.checkbox("Προέκταση 30 ημέρες προς τα δεξιά")
+                if ext and x1 != x0:
+                    days = (x1 - x0).days
+                    slope = (y1 - y0) / days
+                    x1, y1 = x1 + pd.Timedelta(days=30), y1 + slope * 30
+                shape = dict(type="line", xref="x", yref="y", x0=str(x0), y0=y0, x1=str(x1), y1=y1,
+                             line=dict(color=color, width=2))
+            elif what == "Ζώνη τιμών":
+                b1, b2 = st.columns(2)
+                lo = b1.number_input("Από τιμή", value=round(last_close * 0.97, 4), min_value=0.0, format="%.4f")
+                hi = b2.number_input("Έως τιμή", value=round(last_close * 1.03, 4), min_value=0.0, format="%.4f")
+                shape = dict(type="rect", xref="paper", x0=0, x1=1, yref="y", y0=min(lo, hi), y1=max(lo, hi),
+                             fillcolor=color, opacity=0.18, line=dict(color=color, width=1), layer="below")
+            else:
+                b1, b2 = st.columns(2)
+                nx = b1.date_input("Ημερομηνία", d_end, format="DD/MM/YYYY")
+                ny = b2.number_input("Τιμή", value=round(last_close, 4), min_value=0.0, format="%.4f")
+                note = dict(x=str(nx), y=ny, xref="x", yref="y", text=text or "Σημείωση", showarrow=True,
+                            arrowhead=2, ax=0, ay=-40, bgcolor="rgba(255,255,255,0.85)", bordercolor=color,
+                            font=dict(color=color))
+            if shape is not None and text:
+                shape["label"] = {"text": text, "textposition": "end" if shape["type"] == "line" else "top left",
+                                  "font": {"color": color}}
+            if st.form_submit_button("➕ Προσθήκη στο διάγραμμα", type="primary"):
+                if what == "Σημείωση" and not text.strip():
+                    st.warning("Γράψε κείμενο για τη σημείωση.")
+                else:
+                    new = {"shapes": d.get("shapes", []) + ([dict(shape, name=drawchart.USER)] if shape else []),
+                           "notes": d.get("notes", []) + ([dict(note, name=drawchart.USER)] if note else [])}
+                    try:
+                        db.save_drawings(uid, ticker, new)
+                        st.rerun()
+                    except ValueError as e:
+                        st.error(str(e))
+
+        items = [("s", i, _describe(s)) for i, s in enumerate(d.get("shapes", []))] + \
+                [("n", i, f"Σημείωση · «{str(n.get('text', ''))[:40]}»") for i, n in enumerate(d.get("notes", []))]
+        if items:
+            st.markdown("**Τα σχέδιά σου σε αυτό το σύμβολο**")
+            labels = {f"{k + 1}. {txt}": (t, i) for k, (t, i, txt) in enumerate(items)}
+            pick = st.multiselect("Επίλεξε για διαγραφή", list(labels), key=f"draw_del_{ticker}")
+            c1, c2, c3 = st.columns([2, 2, 3])
+            if c1.button("🗑️ Διαγραφή επιλεγμένων", disabled=not pick):
+                rm = {labels[p] for p in pick}
+                db.save_drawings(uid, ticker, {
+                    "shapes": [s for i, s in enumerate(d.get("shapes", [])) if ("s", i) not in rm],
+                    "notes": [n for i, n in enumerate(d.get("notes", [])) if ("n", i) not in rm]})
+                st.session_state.pop(f"draw_del_{ticker}", None)
+                st.rerun()
+            sure = c3.checkbox("Ναι, σβήσε όλα τα σχέδια αυτού του συμβόλου", key=f"draw_sure_{ticker}")
+            if c2.button("Διαγραφή όλων", disabled=not sure):
+                db.save_drawings(uid, ticker, {"shapes": [], "notes": []})
+                st.session_state.pop(f"draw_sure_{ticker}", None)
+                st.rerun()
+        else:
+            st.caption("Δεν έχεις σχέδια ακόμα σε αυτό το σύμβολο.")
+        vers = db.drawing_versions(uid, ticker)
+        if vers:
+            st.markdown("**🕘 Προηγούμενες εκδόσεις** (αν σβήσεις κάτι κατά λάθος)")
+            from datetime import timezone as _tz
+            from zoneinfo import ZoneInfo
+            _z = ZoneInfo("Europe/Athens")
+            _loc = lambda d: (d if d.tzinfo else d.replace(tzinfo=_tz.utc)).astimezone(_z).strftime("%d/%m/%Y %H:%M")
+            vlab = {v["id"]: f"{_loc(v['saved_at'])} · {v['shapes']} σχήματα, {v['notes']} σημειώσεις" for v in vers}
+            h1, h2 = st.columns([3, 1])
+            pick = h1.selectbox("Έκδοση", list(vlab), format_func=vlab.get, key=f"dv_{ticker}",
+                                label_visibility="collapsed")
+            if h2.button("↩️ Επαναφορά", key=f"dvr_{ticker}", width="stretch"):
+                db.restore_drawing_version(uid, pick)
+                st.rerun()
+
 RISK = {"Συντηρητικό (15%)": 0.15, "Μέτριο (20%)": 0.20, "Επιθετικό (25%)": 0.25}
-risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), default="Μέτριο (20%)",
-                                   help="Στόχος ετήσιας μεταβλητότητας για το μέγεθος θέσης") or "Μέτριο (20%)"
-target_vol = RISK[risk_choice]
+if legal.public_mode():          # δημόσια σελίδα: ίδιο γενικό μοντέλο για όλους, όχι εξατομίκευση
+    target_vol = F.DEFAULT_TARGET_VOL
+else:
+    uistate.bind("analyze", {"risk": ("Μέτριο (20%)", list(RISK))})
+    risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), key="risk",
+                                       help="Στόχος ετήσιας μεταβλητότητας για το μέγεθος θέσης") or "Μέτριο (20%)"
+    target_vol = RISK[risk_choice]
+POS_LABEL = "Έκθεση μοντέλου (γενική)" if legal.public_mode() else "Προτεινόμενη θέση"
 period = "10y"
 
 if not ticker:
     st.info("Διάλεξε χρηματιστήριο (προαιρετικά) και γράψε όνομα εταιρείας ή σύμβολο.")
+    uistate.persist("analyze")
     st.stop()
 
 try:
@@ -133,35 +328,76 @@ if (date.today() - date.fromisoformat(fc["date"])).days > 7:
     st.warning("⚠️ Τα τελευταία δεδομένα είναι πάνω από μία εβδομάδα παλιά (μετοχή σε αναστολή ή εκτός διαπραγμάτευσης;). "
                "Η πρόγνωση μπορεί να μην ισχύει.")
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Τιμή", f"{last.Close:,.2f}", f"{chg:+.2%}")
-m2.metric("Προτεινόμενη θέση", f"{fc['exposure']:.0%}", fc["action"], delta_color="off", delta_arrow="off",
-          help="Ποσοστό του ποσού που θα επένδυες εδώ, ώστε το ρίσκο να μένει στο προφίλ σου. "
-               "Αυτή είναι η απόφαση της εφαρμογής (ελεγμένη σε δεδομένα που δεν είχε δει).")
+def _delay_text(t: str) -> str:
+    if CR.is_crypto(t) or t.endswith("=X"):
+        return "σχεδόν πραγματικός χρόνος"
+    if "." not in t and not t.startswith("^"):
+        return "πραγματικός χρόνος (ΗΠΑ)"
+    return "καθυστέρηση ~15' από το χρηματιστήριο"
+
+
+@st.fragment(run_every=60)
+def live_price():
+    """Τελευταία τιμή: ξαναδιαβάζεται κάθε λεπτό χωρίς να φορτώνει ξανά η σελίδα."""
+    lp, when, prev = float(last.Close), None, float(df.Close.iloc[-2]) if len(df) > 1 else float(last.Close)
+    try:
+        d5 = intraday_data(ticker, "5 λεπτά")
+        c5 = d5.Close.dropna()
+        if len(c5):
+            lp, when = float(c5.iloc[-1]), pd.Timestamp(c5.index[-1])
+            when = when.tz_convert("Europe/Athens") if when.tzinfo else when
+            dc = df.Close.dropna()
+            prev = float(dc.iloc[-2]) if dc.index[-1].date() >= when.date() and len(dc) > 1 else float(dc.iloc[-1])
+    except Exception:
+        pass
+    if prev and abs(lp / prev - 1) > 0.5:          # ασυμφωνία πηγών → μένουμε στο ημερήσιο
+        lp, when, prev = float(last.Close), None, float(last.Close) / (1 + chg)
+    st.metric("Τιμή", f"{lp:,.2f}", f"{lp / prev - 1:+.2%}" if prev else None,
+              help="Ανανεώνεται αυτόματα κάθε λεπτό, όσο είναι ανοιχτή η σελίδα.")
+    st.caption((f"🕒 {when:%H:%M} · " if when is not None else "") + _delay_text(ticker.upper()))
+
+
+with m1:
+    live_price()
+m2.metric(POS_LABEL, f"{fc['exposure']:.0%}", fc["action"], delta_color="off", delta_arrow="off",
+          help="Το ποσοστό έκθεσης που βγάζει το μοντέλο στόχευσης ρίσκου (ελεγμένο σε δεδομένα που δεν είχε δει). "
+               "Είναι εκτίμηση μοντέλου, ίδια για όλους με το ίδιο προφίλ, όχι προσωπική σύσταση.")
 m3.metric("Κίνδυνος πτώσης >10% (20 ημ.)", F.risk_text(fc['drop_risk']), fc["drop_risk_label"], delta_color="off", delta_arrow="off")
 m4.metric("Μεταβλητότητα", f"{fc['vol']:.0%}", "ετησίως", delta_color="off", delta_arrow="off")
 if next_e and (pd_days := (next_e - date.today()).days) <= 30:
     st.warning(f"📅 Ανακοίνωση αποτελεσμάτων σε {pd_days} ημέρες ({next_e:%d/%m}). Γύρω από τα αποτελέσματα "
                "οι κινήσεις είναι συχνά μεγαλύτερες από το εύρος της πρόγνωσης.")
-_cl = cost_line(user["id"], ticker, 1000.0, float(last.Close))
-if _cl:
-    st.caption("💶 " + _cl + " · σύγκριση όλων στη σελίδα «Προμήθειες»")
 
-tab_chart, tab_tech, tab_fc, tab_news = st.tabs(["📈 Διάγραμμα", "🧭 Τεχνική περίληψη", "🔮 Πρόγνωση & θέση",
-                                                 "📰 Εταιρεία & ειδήσεις"])
+st.caption(legal.disclosure(fc["date"]))
+ks = stats(ticker, df)
+qtype = (ks.get("Θεμελιώδη", {}) or {}).get("Τύπος") or ("CRYPTOCURRENCY" if fc.get("crypto") else "EQUITY")
+is_fund = qtype in ("ETF", "MUTUALFUND")
+names_ = ["📈 Διάγραμμα", "🧭 Τεχνική περίληψη", "🔮 Πρόγνωση & θέση", "📰 Εταιρεία & ειδήσεις"]
+extra = ["🧺 ETF: σύνθεση & κόστος"] if is_fund else ([] if qtype in ("CRYPTOCURRENCY", "INDEX", "CURRENCY", "FUTURE")
+                                                       else ["📑 Οικονομικά", "🎯 Αναλυτές"])
+is_gr = ticker.upper().endswith(".AT")
+if is_gr:
+    extra = extra + ["🇬🇷 Ανακοινώσεις ΧΑ"]
+tabs_ = st.tabs(names_ + extra + ["💬 Κοινότητα"])
+tab_chart, tab_tech, tab_fc, tab_news = tabs_[:4]
+tab_extra, tab_comm = tabs_[4:-1], tabs_[-1]
 
 # ------------------------- διάγραμμα -------------------------
+WIN = {"3Μ": 0.25, "6Μ": 0.5, "1Ε": 1, "2Ε": 2, "5Ε": 5, "Όλα": None}
+uistate.bind("analyze", {"iv": ("Ημέρα", list(M.INTERVALS)), "kind": (PL.KINDS[0], PL.KINDS), "log": (False, None),
+                         "ovl": (["SMA 50", "SMA 200", "Πρόγνωση 20 ημ."], PL.OVERLAYS),
+                         "pnl": (["Όγκος", "Προτεινόμενη θέση"], PL.PANELS), "win": ("1Ε", list(WIN)),
+                         "tf": ("Ημέρα", None), "fin_per": ("Ετήσια", ["Ετήσια", "Τριμηνιαία"])})
 with tab_chart:
     k1, k2, k3 = st.columns([3, 2, 1])
-    interval = k1.segmented_control("Διάστημα κεριού", list(M.INTERVALS), default="Ημέρα", key="iv") or "Ημέρα"
+    interval = k1.segmented_control("Διάστημα κεριού", list(M.INTERVALS), key="iv") or "Ημέρα"
     kind = k2.selectbox("Τύπος", PL.KINDS, key="kind")
     log = k3.toggle("Λογαριθμική", key="log")
     intraday = isinstance(M.INTERVALS[interval], tuple)
     k4, k5, k6 = st.columns([3, 3, 2])
-    overlays = k4.multiselect("Δείκτες στην τιμή", PL.OVERLAYS, default=["SMA 50", "SMA 200", "Πρόγνωση 20 ημ."],
-                              key="ovl")
-    panels = k5.multiselect("Πάνελ κάτω", PL.PANELS, default=["Όγκος", "Προτεινόμενη θέση"], key="pnl")
-    WIN = {"3Μ": 0.25, "6Μ": 0.5, "1Ε": 1, "2Ε": 2, "5Ε": 5, "Όλα": None}
-    win_lab = k6.selectbox("Εύρος", list(WIN), index=2, key="win", disabled=intraday)
+    overlays = k4.multiselect("Δείκτες στην τιμή", PL.OVERLAYS, key="ovl")
+    panels = k5.multiselect("Πάνελ κάτω", PL.PANELS, key="pnl")
+    win_lab = k6.selectbox("Εύρος", list(WIN), key="win", disabled=intraday)
     try:
         if intraday:
             cdf = intraday_data(ticker, interval)
@@ -174,16 +410,15 @@ with tab_chart:
             window = None if WIN[win_lab] is None else int(WIN[win_lab] * ANN)
         fig = PL.pro_chart(cdf, ticker, fc if interval == "Ημέρα" else None, kind, overlays, panels, log,
                            intraday, window, crypto=bool(fc.get("crypto")))
-        st.plotly_chart(fig, width="stretch", config=PL.CHART_CONFIG)
-        st.caption("🖱️ Σύρε για μετακίνηση, ροδέλα για zoom, διπλό κλικ για επαναφορά. Εργαλεία σχεδίασης (γραμμές τάσης, "
-                   "ορθογώνια) πάνω δεξιά στο διάγραμμα." +
+        draw_panel(fig, ticker, cdf, interval, log)
+        st.caption("🖱️ Σύρε για μετακίνηση, ροδέλα για zoom, διπλό κλικ για επαναφορά. Τα σχέδιά σου "
+                   "**σώζονται αυτόματα** (ανά σύμβολο) και ξαναεμφανίζονται όποτε το ανοίξεις." +
                    (" Ενδοημερήσια: το τελευταίο κερί είναι ζωντανό· η πρόγνωση και η θέση βγαίνουν μόνο από ημερήσια."
                     if intraday else ""))
     except Exception as e:
         st.error(f"Δεν ήταν δυνατή η δημιουργία του διαγράμματος: {e}")
         fig = PL.pro_chart(df, ticker, fc, window=ANN)
 
-    ks = stats(ticker, df)
     st.markdown("#### Βασικά στοιχεία")
     left, right = st.columns(2)
     left.dataframe(pd.DataFrame({"": ["Προηγ. κλείσιμο", "Εύρος ημέρας", "Εύρος 52 εβδομάδων", "Όγκος",
@@ -212,8 +447,8 @@ with tab_tech:
     st.dataframe([{"Διάστημα": k, "Κινητοί μέσοι": f"{v['ma']['label']} ({v['ma']['buy']}↑/{v['ma']['sell']}↓)",
                    "Ταλαντωτές": f"{v['osc']['label']} ({v['osc']['buy']}↑/{v['osc']['sell']}↓/{v['osc']['neutral']}–)",
                    "Σύνοψη": v["label"]} for k, v in summ.items()], hide_index=True, width="stretch")
-    tf = st.segmented_control("Λεπτομέρειες για", list(summ), default="Ημέρα" if "Ημέρα" in summ else None,
-                              key="tf") or next(iter(summ))
+    uistate.ensure("tf", list(summ), "Ημέρα")
+    tf = st.segmented_control("Λεπτομέρειες για", list(summ), key="tf") or next(iter(summ))
     sm = summ[tf]
     g1, g2, g3 = st.columns(3)
     g1.plotly_chart(PL.gauge(sm["ma"]["score"], "Κινητοί μέσοι"), width="stretch", config={"displayModeBar": False})
@@ -264,6 +499,9 @@ with tab_tech:
 
 # ------------------------- πρόγνωση -------------------------
 with tab_fc:
+    _cl = cost_line(user["id"], ticker, 1000.0, float(last.Close))
+    if _cl:
+        st.caption("💶 " + _cl + " · σύγκριση όλων στη σελίδα «Προμήθειες»")
     st.markdown("#### 🔮 Πρόγνωση 20 ημερών")
     p1, p2, p3 = st.columns(3)
     p1.metric("Εύρος 68%", f"{lo68:,.2f} – {hi68:,.2f}")
@@ -299,7 +537,7 @@ with tab_news:
     fund = ks.get("Θεμελιώδη", {})
     if fund:
         f_cols = st.columns(4)
-        items = [(k, v) for k, v in fund.items() if k not in ("Περιγραφή", "Ιστοσελίδα")]
+        items = [(k, v) for k, v in fund.items() if k not in ("Περιγραφή", "Ιστοσελίδα", "Τύπος")]
         for i, (k, v) in enumerate(items):
             if k == "Κεφαλαιοποίηση":
                 v = M.fmt_big(v)
@@ -323,15 +561,212 @@ with tab_news:
         when = f" · {n['when']:%d/%m %H:%M}" if n["when"] is not None and n["when"] == n["when"] else ""
         st.markdown(f"**[{n['title']}]({n['url']})**  \n<small>{n['source']}{when}</small>", unsafe_allow_html=True)
 
+# ------------------------- οικονομικά / αναλυτές / ETF -------------------------
+def _money(v):
+    return "–" if v is None or v != v else M.fmt_big(v)
+
+
+if extra and not is_fund:
+    with tab_extra[0]:
+        per = st.segmented_control("Περίοδος", ["Ετήσια", "Τριμηνιαία"], key="fin_per") or "Ετήσια"
+        fin = financials_c(ticker, per == "Τριμηνιαία")
+        if not fin or all(v.empty for v in fin.values()):
+            st.info("Δεν υπάρχουν οικονομικές καταστάσεις για αυτό το σύμβολο.")
+        else:
+            for key, title in (("income", "Αποτελέσματα χρήσης"), ("balance", "Ισολογισμός"), ("cashflow", "Ταμειακές ροές")):
+                T_ = fin.get(key)
+                if T_ is None or T_.empty:
+                    continue
+                st.markdown(f"**{title}**")
+                fmt = {c: (lambda v: "–" if v != v else (f"{v:,.2f}" if abs(v) < 1000 else M.fmt_big(v))) for c in T_.columns}
+                st.dataframe(T_.style.format(fmt), width="stretch")
+            if "income" in fin and "Έσοδα" in fin["income"].index:
+                inc = fin["income"]
+                ch = pd.DataFrame({k: inc.loc[k] for k in ("Έσοδα", "Καθαρά κέρδη") if k in inc.index})
+                st.bar_chart(ch, stack=False, height=260)
+            if not fin["ratios"].empty:
+                st.markdown("**Δείκτες**")
+                st.dataframe(fin["ratios"].style.format(lambda v: "–" if v != v else f"{v:.1%}"), width="stretch")
+            st.caption("Στο νόμισμα αναφοράς της εταιρείας. Πηγή: Yahoo Finance. Τα στοιχεία είναι γεγονότα του "
+                       "παρελθόντος, όχι εκτιμήσεις.")
+    with tab_extra[1]:
+        an = analysts_c(ticker)
+        if not an:
+            st.info("Δεν υπάρχουν εκτιμήσεις αναλυτών για αυτό το σύμβολο.")
+        else:
+            tg = an.get("targets", {})
+            if tg:
+                cur = tg.get("current") or float(last.Close)
+                a1, a2, a3, a4 = st.columns(4)
+                a1.metric("Μέση τιμή-στόχος", f"{tg.get('mean', float('nan')):,.2f}",
+                          f"{tg['mean'] / cur - 1:+.1%} από τώρα" if tg.get("mean") else None)
+                a2.metric("Διάμεση", f"{tg.get('median', float('nan')):,.2f}")
+                a3.metric("Χαμηλότερη", f"{tg.get('low', float('nan')):,.2f}")
+                a4.metric("Υψηλότερη", f"{tg.get('high', float('nan')):,.2f}")
+            rc = an.get("recs")
+            if rc is not None and not rc.empty:
+                r0 = rc.iloc[0]
+                lab = {"strongBuy": "Ισχυρή αγορά", "buy": "Αγορά", "hold": "Διακράτηση", "sell": "Πώληση",
+                       "strongSell": "Ισχυρή πώληση"}
+                cnt = pd.Series({lab[k]: int(r0.get(k, 0) or 0) for k in lab})
+                st.markdown(f"**Συστάσεις αναλυτών ({int(cnt.sum())})**")
+                import plotly.graph_objects as go
+                rf = go.Figure(go.Bar(x=cnt.values[::-1], y=cnt.index[::-1], orientation="h", text=cnt.values[::-1],
+                                      marker_color=["#d73027", "#fc8d59", "#bdbdbd", "#91cf60", "#1a9850"]))
+                rf.update_layout(height=220, margin=dict(l=10, r=10, t=10, b=10))
+                st.plotly_chart(rf, width="stretch", config={"displayModeBar": False})
+            if an.get("eps") is not None:
+                st.markdown("**Εκτιμήσεις κερδών ανά μετοχή (EPS)**")
+                st.dataframe(an["eps"], width="stretch")
+            if an.get("changes") is not None:
+                st.markdown("**Πρόσφατες αλλαγές συστάσεων**")
+                st.dataframe(an["changes"], hide_index=True, width="stretch")
+            st.warning("⚠️ Οι τιμές-στόχοι αναλυτών είναι **γνώμες τρίτων**, συχνά υπεραισιόδοξες, και ιστορικά πέφτουν "
+                       "έξω συχνά. Δεν είναι εκτίμηση της εφαρμογής ούτε σύσταση.")
+            st.caption("Πηγή: Yahoo Finance (συγκεντρωτικά στοιχεία αναλυτών).")
+
+if is_fund:
+    with tab_extra[0]:
+        ef = etf_c(ticker)
+        if not ef:
+            st.info("Δεν βρέθηκαν στοιχεία για αυτό το ETF/αμοιβαίο.")
+        else:
+            e1, e2, e3 = st.columns(3)
+            e1.metric("Ετήσιο κόστος (TER)", f"{ef['expense']:.2%}" if ef.get("expense") is not None else "–",
+                      help="Αφαιρείται κάθε χρόνο από την αξία του ταμείου.")
+            e2.metric("Μέγεθος (ενεργητικό)", _money(ef.get("aum")))
+            ov = ef.get("overview", {})
+            e3.metric("Κατηγορία", ov.get("Κατηγορία") or "–")
+            if ov.get("Εταιρεία"):
+                st.caption(f"Εταιρεία διαχείρισης: {ov['Εταιρεία']}")
+            c_1, c_2 = st.columns(2)
+            if ef.get("sectors"):
+                with c_1:
+                    st.markdown("**Κλάδοι**")
+                    st.bar_chart(pd.Series(ef["sectors"]).sort_values(), horizontal=True, height=300)
+            if ef.get("assets"):
+                with c_2:
+                    st.markdown("**Κατηγορίες περιουσιακών στοιχείων**")
+                    st.dataframe(pd.Series(ef["assets"], name="Βάρος").to_frame().style.format("{:.1%}"), width="stretch")
+            if ef.get("holdings") is not None:
+                st.markdown("**Μεγαλύτερες συμμετοχές**")
+                st.dataframe(ef["holdings"], width="stretch",
+                             column_config={"Βάρος": st.column_config.ProgressColumn(format="percent", min_value=0,
+                                                                                     max_value=float(ef["holdings"]["Βάρος"].max()))})
+            st.caption("Πηγή: Yahoo Finance. Το κόστος και η σύνθεση αλλάζουν – επιβεβαίωσε στο KID/ενημερωτικό του ταμείου.")
+
+# ------------------------- κοινότητα -------------------------
+if is_gr:
+    with tab_extra[-1]:
+        import athex as X
+        import news as NW
+
+        @st.cache_data(ttl=600, show_spinner=False)
+        def _gr_feed(kind):
+            items = X.fetch(kind)
+            try:
+                db.save_athex_names(X.names_from(items))
+            except Exception:
+                pass
+            return items
+
+        @st.cache_data(ttl=600, show_spinner=False)
+        def _gr_news():
+            return NW.fetch("🇬🇷 Ελλάδα", limit=80)
+
+        _gn = db.get_athex_names().get(ticker.upper(), "") or X.SEED.get(ticker.upper(), "")
+        _names = [n for n in (_gn, name) if n]
+        stt = X.status()
+        st.caption(f"{'🟢' if stt['open'] else '⚪'} Χρηματιστήριο Αθηνών: {stt['text']}")
+        a1, a2 = st.columns(2)
+        with a1:
+            st.markdown("**📢 Ανακοινώσεις & εταιρικές πράξεις** (Euronext Athens)")
+            mine = X.for_symbol(_gr_feed("announcements") + _gr_feed("corporate"), ticker, _names)
+            mine.sort(key=lambda i: i["when"] if pd.notna(i["when"]) else pd.Timestamp(0, tz=X.TZ), reverse=True)
+            if not mine:
+                st.caption("Καμία ανακοίνωση στις πιο πρόσφατες του χρηματιστηρίου.")
+            for i in mine[:20]:
+                tag = "💶 " if X.is_distribution(i) else ""
+                st.markdown(f"- {tag}[{i['title']}]({i['url']}) · <span style='color:#777'>"
+                            f"{i['when'].strftime('%d/%m %H:%M') if pd.notna(i['when']) else ''}</span>" + (f" · [PDF]({i['pdf']})" if i.get("pdf") else ""),
+                            unsafe_allow_html=True)
+            st.markdown("[Όλες οι ανακοινώσεις εισηγμένων ↗](https://athens.euronext.com/en/more-options/announcements-companies)")
+        with a2:
+            st.markdown("**📰 Ελληνικές ειδήσεις για την εταιρεία**")
+            hits = X.news_for(_gr_news(), _names)
+            if not hits:
+                st.caption("Καμία πρόσφατη είδηση στο Capital.gr, ΟΤ, Ναυτεμπορική.")
+            for n_ in hits[:15]:
+                st.markdown(f"- [{n_['title']}]({n_['url']}) · <span style='color:#777'>{n_['source']}</span>",
+                            unsafe_allow_html=True)
+        st.page_link("views/athex.py", label="Όλο το Χρηματιστήριο Αθηνών", icon=":material/flag:")
+
+with tab_comm:
+    sent = db.sentiment(ticker)
+    mv = db.my_vote(user["id"], ticker)
+    v1, v2, v3 = st.columns([2, 1, 1])
+    if sent["total"]:
+        v1.metric("Γνώμη χρηστών (30 ημ.)", f"{sent['bull']:.0%} ανοδικοί", f"{sent['total']} ψήφοι",
+                  delta_color="off", delta_arrow="off")
+    else:
+        v1.metric("Γνώμη χρηστών (30 ημ.)", "–", "καμία ψήφος ακόμα", delta_color="off", delta_arrow="off")
+    if v2.button("📈 Ανοδικός" + (" ✓" if mv == 1 else ""), width="stretch", key="vote_up"):
+        db.set_vote(user["id"], ticker, 0 if mv == 1 else 1)
+        st.rerun()
+    if v3.button("📉 Πτωτικός" + (" ✓" if mv == -1 else ""), width="stretch", key="vote_dn"):
+        db.set_vote(user["id"], ticker, 0 if mv == -1 else -1)
+        st.rerun()
+    st.caption("Η γνώμη των χρηστών **δεν** είναι πρόβλεψη ούτε σύσταση – συχνά λέει το αντίθετο από ό,τι γίνεται.")
+    with st.form("comment", clear_on_submit=True):
+        body = st.text_area("Γράψε σχόλιο", max_chars=1000, placeholder="Τι σκέφτεσαι για αυτή τη μετοχή; "
+                            "Χωρίς συνδέσμους, χωρίς προσωπικά δεδομένα.")
+        st.caption("Απαγορεύεται: παραπλανητικές πληροφορίες, «pump & dump», εσωτερική πληροφόρηση, διαφήμιση, "
+                   "προσβολές. Δες τους Όρους χρήσης.")
+        if st.form_submit_button("Δημοσίευση", type="primary"):
+            try:
+                db.add_comment(user["id"], ticker, user.get("display_name") or f"Χρήστης #{user['id']}", body)
+                st.success("Δημοσιεύτηκε.")
+            except ValueError as e:
+                st.error(str(e))
+    cms = db.list_comments(ticker)
+    if not cms:
+        st.caption("Κανένα σχόλιο ακόμα.")
+    for cm in cms:
+        with st.container(border=True):
+            st.markdown(f"**{cm['author']}** · <small>{cm['created_at']:%d/%m/%Y %H:%M}</small>", unsafe_allow_html=True)
+            st.text(cm["body"])
+            b1, b2, _ = st.columns([1, 1, 4])
+            if cm["user_id"] == user["id"]:
+                if b1.button("Διαγραφή", key=f"del_{cm['id']}"):
+                    db.delete_own_comment(user["id"], cm["id"])
+                    st.rerun()
+            elif b2.button("🚩 Αναφορά", key=f"rep_{cm['id']}"):
+                st.toast("Ευχαριστούμε – η αναφορά καταγράφηκε." if db.report_comment(cm["id"], user["id"])
+                         else "Το έχεις ήδη αναφέρει.")
+
 # ------------------------- αποθήκευση -------------------------
 st.divider()
 st.markdown("#### 💾 Αποθήκευση στο χαρτοφυλάκιο")
 with st.form("save", clear_on_submit=True):
+    _fl = db.list_folders(user["id"])
+    _fm = {f["id"]: f["path"] for f in _fl}
+    s1, s2 = st.columns(2)
+    save_folder = s1.selectbox("Φάκελος", [None] + list(_fm), key="save_folder",
+                               format_func=lambda f: "📥 Χωρίς φάκελο" if f is None else f"📁 {_fm[f]}")
+    new_folder = s2.text_input("…ή νέος φάκελος", max_chars=80, placeholder="π.χ. Τεχνολογία",
+                               help="Αν γράψεις όνομα, δημιουργείται (μέσα στον φάκελο που διάλεξες αριστερά).")
     note = st.text_area("Σημείωση (προαιρετικά)", placeholder="π.χ. Να το ξαναδώ μετά τα αποτελέσματα τριμήνου")
     cols = st.columns(2)
     save = cols[0].form_submit_button("Αποθήκευση ανάλυσης", type="primary", width="stretch")
     watch = cols[1].form_submit_button("Προσθήκη στη λίστα παρακολούθησης", width="stretch")
 if save:
+    if new_folder.strip():
+        try:
+            save_folder = db.create_folder(user["id"], new_folder, save_folder)
+        except ValueError:       # υπάρχει ήδη → χρησιμοποίησέ τον
+            save_folder = next((f["id"] for f in db.list_folders(user["id"])
+                                if f["name"].lower() == new_folder.strip().lower()
+                                and f["parent_id"] == save_folder), save_folder)
     db.save_analysis(
         user["id"], ticker=ticker, name=name, exchange=f"{exch.country} – {exch.name}", period=period,
         data_date=fc["date"], price=float(last.Close),
@@ -343,9 +778,11 @@ if save:
                   "trades": bt["changes"],
                   "forecast": {"range68": fc["range68"], "range95": fc["range95"], "drop_risk": fc["drop_risk"],
                                "exposure": fc["exposure"], "vol": fc["vol"], "target_vol": target_vol}},
-        figure_json=fig.to_json(), note=note)
+        figure_json=fig.to_json(), note=note, folder_id=save_folder)
     st.success(f"Η ανάλυση του {ticker} αποθηκεύτηκε.")
     st.page_link("views/portfolio.py", label="Άνοιγμα αποθηκευμένων αναλύσεων", icon=":material/folder_special:")
 if watch:
     db.add_watch(user["id"], ticker)
     st.success(f"Το {ticker} μπήκε στη λίστα παρακολούθησης.")
+
+uistate.persist("analyze")

@@ -22,7 +22,7 @@ st.caption("Καταχώρισε τις μετοχές που έχεις αγο�
 RISK = {"Συντηρητικό (15%)": 0.15, "Μέτριο (20%)": 0.20, "Επιθετικό (25%)": 0.25}
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def load_many(tickers: tuple):
     return K.fetch_many(list(tickers), "5y")
 
@@ -86,8 +86,14 @@ with tab_view:
         st.info("Δεν έχεις καταχωρίσει ακόμα μετοχές. Πρόσθεσέ τες χειροκίνητα ή εισήγαγε το αρχείο της "
                 "χρηματιστηριακής σου.")
         st.stop()
-    risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), default="Μέτριο (20%)") or "Μέτριο (20%)"
-    tv = RISK[risk_choice]
+    import forecast as _F
+    import legal
+    if legal.public_mode():
+        tv = _F.DEFAULT_TARGET_VOL
+    else:
+        risk_choice = st.segmented_control("Προφίλ ρίσκου", list(RISK), default="Μέτριο (20%)") or "Μέτριο (20%)"
+        tv = RISK[risk_choice]
+    st.caption(legal.disclosure())
     with st.spinner("Φόρτωση τιμών…"):
         data = load_many(tuple(sorted({h["ticker"] for h in H})))
     my_broker = broker_for_user(user["id"])

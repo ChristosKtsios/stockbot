@@ -4,6 +4,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import uistate
+
 import analysis as A
 import fees as Fe
 import market as M
@@ -38,12 +40,18 @@ def num(x, d=2):
 
 
 # ------------------------------ 1. νομίσματα ------------------------------
+uistate.bind("tools", {"fx_amt": (100.0, None), "fx_b": (CCY[0], CCY), "fx_q": (CCY[1], CCY),
+                       "pl_mk": ("us", list(Fe.MARKETS)), "sv_init": (200.0, None), "sv_mon": (100.0, None),
+                       "sv_rate": (7.0, None), "sv_yrs": (20, None), "sv_goal": (100_000.0, None),
+                       "cmp": (["AAPL", "MSFT", "^GSPC"], None), "cmp_per": ("1y", ["6mo", "1y", "3y", "5y", "10y"]),
+                       "hist_t": ("AAPL", None), "hist_f": ("Ημέρα", ["Ημέρα", "Εβδομάδα", "Μήνας"]),
+                       "hist_p": ("1 έτος", ["1 έτος", "5 έτη", "10 έτη", "Όλα"])})
 with tabs[0]:
     c1, c2, c3, c4 = st.columns([2, 1.2, 0.4, 1.2])
-    amt = c1.number_input("Ποσό", min_value=0.0, value=100.0, step=10.0)
-    b = c2.selectbox("Από", CCY, index=0)
+    amt = c1.number_input("Ποσό", min_value=0.0, step=10.0, key="fx_amt")
+    b = c2.selectbox("Από", CCY, key="fx_b")
     c3.markdown("<div style='text-align:center;padding-top:2rem'>→</div>", unsafe_allow_html=True)
-    q = c4.selectbox("Σε", CCY, index=1)
+    q = c4.selectbox("Σε", CCY, key="fx_q")
     h = fx_hist(b, q)
     if h is None or h.empty:
         st.warning("Δεν βρέθηκε ισοτιμία αυτή τη στιγμή.")
@@ -67,7 +75,7 @@ with tabs[1]:
     k1, k2, k3 = st.columns(3)
     br = Fe.BROKERS[names.index(k1.selectbox("Πλατφόρμα", names, index=names.index(mine.name)
                                              if mine is not None and mine.name in names else names.index("Trading 212")))]
-    mk = k2.selectbox("Αγορά", list(Fe.MARKETS), format_func=Fe.MARKETS.get, index=list(Fe.MARKETS).index("us"))
+    mk = k2.selectbox("Αγορά", list(Fe.MARKETS), format_func=Fe.MARKETS.get, key="pl_mk")
     qty = k3.number_input("Ποσότητα (μετοχές, μπορεί και κλάσμα)", min_value=0.0, value=10.0, step=1.0)
     k4, k5 = st.columns(2)
     buy = k4.number_input("Τιμή αγοράς (€)", min_value=0.0, value=100.0, step=1.0)
@@ -139,11 +147,11 @@ with tabs[3]:
 with tabs[4]:
     st.caption("Πόσα μπορεί να γίνουν τα χρήματά σου με τακτικές καταθέσεις και ανατοκισμό.")
     s1, s2, s3, s4 = st.columns(4)
-    init = s1.number_input("Αρχικό ποσό (€)", min_value=0.0, value=200.0, step=50.0)
-    mon = s2.number_input("Κάθε μήνα (€)", min_value=0.0, value=100.0, step=10.0)
-    rate = s3.slider("Μέση απόδοση/έτος", 0.0, 15.0, 7.0, 0.5, format="%.1f%%",
+    init = s1.number_input("Αρχικό ποσό (€)", min_value=0.0, step=50.0, key="sv_init")
+    mon = s2.number_input("Κάθε μήνα (€)", min_value=0.0, step=10.0, key="sv_mon")
+    rate = s3.slider("Μέση απόδοση/έτος", 0.0, 15.0, step=0.5, format="%.1f%%", key="sv_rate",
                      help="Οι παγκόσμιες μετοχές ιστορικά ~6–9%/έτος μακροπρόθεσμα, με μεγάλες διακυμάνσεις.") / 100
-    yrs = s4.slider("Χρόνια", 1, 50, 20)
+    yrs = s4.slider("Χρόνια", 1, 50, key="sv_yrs")
     m = np.arange(yrs * 12 + 1)
     r_m = (1 + rate) ** (1 / 12) - 1
     val = init * (1 + r_m) ** m + (mon * (((1 + r_m) ** m - 1) / r_m) if r_m > 0 else mon * m)
@@ -158,7 +166,7 @@ with tabs[4]:
     v2.metric("Κατέθεσες", f"{paid[-1]:,.0f} €")
     v3.metric("Κέρδος από ανατοκισμό", f"{val[-1] - paid[-1]:,.0f} €")
     st.plotly_chart(fig, width="stretch", config={"displaylogo": False})
-    goal = st.number_input("Στόχος (€)", min_value=0.0, value=100_000.0, step=10_000.0)
+    goal = st.number_input("Στόχος (€)", min_value=0.0, step=10_000.0, key="sv_goal")
     hit = np.argmax(val >= goal) if (val >= goal).any() else None
     st.info(f"Τον στόχο των {goal:,.0f} € τον φτάνεις σε **{hit / 12:.1f} χρόνια**." if hit else
             f"Σε {yrs} χρόνια δεν φτάνεις τα {goal:,.0f} €: αύξησε τη μηνιαία κατάθεση ή τα χρόνια.")
@@ -167,9 +175,11 @@ with tabs[4]:
 # ------------------------------ 6. σύγκριση ------------------------------
 with tabs[5]:
     st.caption("Σύγκρινε έως 6 μετοχές, δείκτες, ETF ή κρύπτο: απόδοση, ρίσκο και πόσο κινούνται μαζί.")
-    cmp = st.multiselect("Σύμβολα", ["AAPL", "MSFT", "NVDA", "VWCE.DE", "^GSPC", "BTC-EUR", "GC=F"],
-                         default=["AAPL", "MSFT", "^GSPC"], max_selections=6, accept_new_options=True, key="cmp")
-    per = st.segmented_control("Περίοδος", ["6mo", "1y", "3y", "5y", "10y"], default="1y",
+    base_cmp = ["AAPL", "MSFT", "NVDA", "VWCE.DE", "^GSPC", "BTC-EUR", "GC=F"]
+    st.session_state["cmp"] = list(st.session_state.get("cmp") or [])[:6]
+    cmp = st.multiselect("Σύμβολα", base_cmp + [x for x in st.session_state["cmp"] if x not in base_cmp],
+                         max_selections=6, accept_new_options=True, key="cmp")
+    per = st.segmented_control("Περίοδος", ["6mo", "1y", "3y", "5y", "10y"], key="cmp_per",
                                format_func={"6mo": "6 μήνες", "1y": "1 έτος", "3y": "3 έτη", "5y": "5 έτη",
                                             "10y": "10 έτη"}.get) or "1y"
     if len(cmp) >= 1:
@@ -208,9 +218,9 @@ with tabs[5]:
 # ------------------------------ 7. ιστορικά δεδομένα ------------------------------
 with tabs[6]:
     h1, h2, h3 = st.columns([2, 1, 1])
-    ht = h1.text_input("Σύμβολο", value="AAPL", key="hist_t").strip().upper()
-    hf = h2.selectbox("Συχνότητα", ["Ημέρα", "Εβδομάδα", "Μήνας"])
-    hp = h3.selectbox("Περίοδος", ["1 έτος", "5 έτη", "10 έτη", "Όλα"])
+    ht = h1.text_input("Σύμβολο", key="hist_t").strip().upper()
+    hf = h2.selectbox("Συχνότητα", ["Ημέρα", "Εβδομάδα", "Μήνας"], key="hist_f")
+    hp = h3.selectbox("Περίοδος", ["1 έτος", "5 έτη", "10 έτη", "Όλα"], key="hist_p")
     if ht:
         try:
             d = one(ht)[["Open", "High", "Low", "Close", "Volume"]]
@@ -229,3 +239,5 @@ with tabs[6]:
             st.caption("Τιμές προσαρμοσμένες για μερίσματα και διασπάσεις (Yahoo Finance).")
         except Exception as e:
             st.warning(f"Δεν βρέθηκαν δεδομένα για {ht}: {e}")
+
+uistate.persist("tools")

@@ -3,6 +3,8 @@ from datetime import datetime
 
 import streamlit as st
 
+import uistate
+
 import db
 import market as M
 import plotting
@@ -72,29 +74,45 @@ def table(q, key):
 # ------------------------------ βασικές αγορές ------------------------------
 all_syms = tuple(s for g in M.GROUPS.values() for s, _ in g)
 names = {s: n for g in M.GROUPS.values() for s, n in g}
-with st.spinner("Φόρτωση αγορών…"):
-    data = load(all_syms)
 
-# μικρή «ταινία» με τα σημαντικότερα
-strip = ["^GSPC", "^IXIC", "^STOXX50E", "GD.AT", "BTC-EUR", "EURUSD=X", "GC=F"]
-qs = M.quote_table({s: data[s] for s in strip if s in data}, names)
-for i0 in range(0, len(qs), 4):
-    part = qs.iloc[i0:i0 + 4]
-    cols = st.columns(4)
-    for col, (_, r) in zip(cols, part.iterrows()):
-        col.metric(r["Όνομα"], f"{r['Τιμή']:,.2f}", f"{r['Μεταβολή %']:+.2%}", chart_data=r["Τελ. 30 ημέρες"],
-                   chart_type="area", border=True)
+uistate.bind("markets", {"auto_refresh": (False, None), "mk_uni": ("🇺🇸 Dow Jones 30", None)})
+auto = st.toggle("🔄 Αυτόματη ανανέωση κάθε λεπτό", key="auto_refresh",
+                 help="Ανανεώνει τις τιμές χωρίς να ξαναφορτώνεις τη σελίδα (με την καθυστέρηση της πηγής).")
 
-tabs = st.tabs(list(M.GROUPS))
-for tab, (g, items) in zip(tabs, M.GROUPS.items()):
-    with tab:
-        table(M.quote_table({s: data[s] for s, _ in items if s in data}, names), key=f"t_{g}")
+
+@st.fragment(run_every=60 if auto else None)
+def live_board():
+    data = load(all_syms) if not auto else load_live(all_syms)
+    # μικρή «ταινία» με τα σημαντικότερα
+    strip = ["^GSPC", "^IXIC", "^STOXX50E", "GD.AT", "BTC-EUR", "EURUSD=X", "GC=F"]
+    qs = M.quote_table({s: data[s] for s in strip if s in data}, names)
+    for i0 in range(0, len(qs), 4):
+        part = qs.iloc[i0:i0 + 4]
+        cols = st.columns(4)
+        for col, (_, r) in zip(cols, part.iterrows()):
+            col.metric(r["Όνομα"], f"{r['Τιμή']:,.2f}", f"{r['Μεταβολή %']:+.2%}", chart_data=r["Τελ. 30 ημέρες"],
+                       chart_type="area", border=True)
+
+    tabs = st.tabs(list(M.GROUPS))
+    for tab, (g, items) in zip(tabs, M.GROUPS.items()):
+        with tab:
+            table(M.quote_table({s: data[s] for s, _ in items if s in data}, names), key=f"t_{g}")
+
+
+
+@st.cache_data(ttl=55, show_spinner=False)
+def load_live(symbols: tuple):
+    return M.download(list(symbols), "3mo")
+
+
+live_board()
 
 # ------------------------------ μετοχές: χάρτης & κινήσεις ------------------------------
 st.subheader("📊 Μετοχές σήμερα")
 mine = sorted(set(db.get_watchlist(user["id"])) | {h["ticker"] for h in db.list_holdings(user["id"])})
 opts = list(UNIVERSES) + (["⭐ Η λίστα μου"] if mine else [])
-uni = st.selectbox("Λίστα", opts, index=opts.index("🇺🇸 Dow Jones 30") if "🇺🇸 Dow Jones 30" in opts else 0)
+uistate.ensure("mk_uni", opts, "🇺🇸 Dow Jones 30")
+uni = st.selectbox("Λίστα", opts, key="mk_uni")
 syms = tuple(mine if uni == "⭐ Η λίστα μου" else UNIVERSES[uni]["tickers"])
 with st.spinner(f"Φόρτωση {len(syms)} μετοχών…"):
     sdata = load(syms, "1mo")
@@ -116,3 +134,5 @@ else:
     st.info("Δεν ήταν δυνατή η λήψη τιμών για αυτή τη λίστα.")
 
 st.caption("⚠️ Μόνο πληροφόρηση και ανάλυση – δεν γίνονται συναλλαγές. Όχι επενδυτική συμβουλή.")
+
+uistate.persist("markets")

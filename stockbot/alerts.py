@@ -17,6 +17,7 @@ from datetime import date
 import pandas as pd
 
 import db
+import legal
 import fees as Fe
 import fx
 import forecast as F
@@ -32,6 +33,12 @@ def channels(uid: int) -> dict:
 
 
 def main() -> int:
+    try:
+        n = db.purge_alert_log(730)                 # GDPR: ελαχιστοποίηση – ημερολόγιο ειδοποιήσεων 24 μήνες
+        if n:
+            print(f"Σβήστηκαν {n} παλιές εγγραφές ειδοποιήσεων.")
+    except Exception as e:
+        print("purge:", e)
     uids = sorted({u for u, _ in db.users_with_setting("ntfy_topic")} | {u for u, _ in db.users_with_setting("telegram_chat_id")})
     if not uids:
         print("Κανένας χρήστης με ενεργές ειδοποιήσεις.")
@@ -55,9 +62,12 @@ def main() -> int:
             msg = []
             if fc["exposure"] != prev["exposure"]:
                 up = fc["exposure"] > prev["exposure"]
-                head = "🟢 ΑΓΟΡΑ (αύξηση θέσης)" if up else "🔴 ΠΩΛΗΣΗ (μείωση θέσης)"
+                if legal.public_mode():
+                    head = "📈 Το μοντέλο αυξάνει την έκθεση" if up else "📉 Το μοντέλο μειώνει την έκθεση"
+                else:
+                    head = "🟢 ΑΓΟΡΑ (αύξηση θέσης)" if up else "🔴 ΠΩΛΗΣΗ (μείωση θέσης)"
                 part = f"{head} {prev['exposure']:.0%} → {fc['exposure']:.0%}"
-                qty = j["held"].get(t, 0)
+                qty = 0 if legal.public_mode() else j["held"].get(t, 0)
                 if qty and prev["exposure"] > 0:
                     n = qty * abs(fc["exposure"] / prev["exposure"] - 1)
                     amount = fx.to_eur(n * fc["price"], fx.currency_of(t), fx.rates_to_eur([fx.currency_of(t)]))
@@ -77,7 +87,7 @@ def main() -> int:
                 tag = "💼" if t in j["held"] else "👀"
                 lines.append(f"{tag} {t} ({fc['price']:,.2f})\n   " + "\n   ".join(msg))
         if lines:
-            ok = send_all(channels(uid), "🔔 Σήματα μετοχών", "\n\n".join(lines) + "\n\n(Μόνο ανάλυση – όχι επενδυτική συμβουλή)",
+            ok = send_all(channels(uid), "🔔 Σήματα μετοχών", "\n\n".join(lines) + "\n\n" + legal.ALERT_FOOTER,
                           priority="high" if urgent else "default")
             sent += bool(ok)
 
@@ -95,7 +105,7 @@ def main() -> int:
                     send_all(channels(uid), f"💡 Προτάσεις μήνα – {ex.name}",
                              txt + "\n\nΙδέες για περαιτέρω έρευνα, όχι επενδυτική συμβουλή.")
         # 🧺 προτεινόμενο / εικονικό χαρτοφυλάκιο
-        paper = db.get_setting(uid, "paper_portfolio", None)
+        paper = None if legal.public_mode() else db.get_setting(uid, "paper_portfolio", None)
         if paper:
             import json
             import portfolio_engine as PE
@@ -141,7 +151,8 @@ def check_prices() -> int:
         what = {"above": f"πέρασε πάνω από {a['value']:,.2f}", "below": f"έπεσε κάτω από {a['value']:,.2f}",
                 "move": f"κινείται {price / prev - 1:+.1%} σήμερα (όριο ±{a['value']:g}%)"}[a["kind"]]
         txt = f"{a['ticker']} {what}\nΤιμή τώρα: {price:,.2f}" + (f"\n📝 {a['note']}" if a.get("note") else "")
-        if send_all(ch, f"🔔 Ειδοποίηση τιμής – {a['ticker']}", txt, priority="high"):
+        if send_all(ch, f"🔔 Ειδοποίηση τιμής – {a['ticker']}", txt + "\n\nΟρίστηκε από εσένα · δεν είναι σύσταση.",
+                    priority="high"):
             db.trigger_price_alert(a["id"], price, keep_active=(a["kind"] == "move"))
             sent += 1
     print(f"{len(al)} ενεργές ειδοποιήσεις τιμής, {sent} στάλθηκαν.")

@@ -69,11 +69,12 @@ def build_figure(ticker: str, name: str, df: pd.DataFrame, fc: dict, days: int =
 #  Επαγγελματικό διάγραμμα (σελίδα «Ανάλυση»): τύπος, δείκτες, πάνελ, εργαλεία σχεδίασης
 # ------------------------------------------------------------------------------------------------
 OVERLAYS = ["SMA 20", "SMA 50", "SMA 200", "EMA 20", "Bollinger", "Ichimoku", "VWAP", "Πρόγνωση 20 ημ."]
-PANELS = ["Όγκος", "RSI", "MACD", "Stochastic", "Προτεινόμενη θέση"]
+PANELS = ["Όγκος", "RSI", "Stoch RSI", "MACD", "Stochastic", "Προτεινόμενη θέση"]
 KINDS = ["Κεριά", "Γραμμή", "Περιοχή", "Ράβδοι OHLC", "Heikin-Ashi"]
 DRAW_TOOLS = ["drawline", "drawopenpath", "drawrect", "drawcircle", "eraseshape"]
-CHART_CONFIG = {"modeBarButtonsToAdd": DRAW_TOOLS, "scrollZoom": True, "displaylogo": False,
-                "edits": {"shapePosition": True}}
+CHART_CONFIG = {"modeBarButtonsToAdd": DRAW_TOOLS, "showSendToCloud": False, "displayModeBar": True,
+                "modeBarButtonsToRemove": ["sendChartToCloud", "select2d", "lasso2d"], "scrollZoom": True, "displaylogo": False,
+                "edits": {"shapePosition": True, "annotationPosition": True, "annotationTail": True}}
 RANGES = [dict(count=1, label="1Μ", step="month", stepmode="backward"),
           dict(count=3, label="3Μ", step="month", stepmode="backward"),
           dict(count=6, label="6Μ", step="month", stepmode="backward"),
@@ -184,6 +185,16 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
             for y, cc in [(70, DOWN), (30, UP)]:
                 fig.add_hline(y=y, line=dict(dash="dot", color=cc, width=1), row=i, col=1)
             fig.update_yaxes(title_text="RSI", range=[0, 100], row=i, col=1)
+        elif p == "Stoch RSI":
+            import technicals as TA
+            sk, sd = TA.stoch_rsi(c)
+            fig.add_trace(go.Scatter(x=d.index, y=sk.reindex(d.index), name="Stoch RSI %K", showlegend=False,
+                                     line=dict(color=BLUE, width=1)), i, 1)
+            fig.add_trace(go.Scatter(x=d.index, y=sd.reindex(d.index), name="Stoch RSI %D", showlegend=False,
+                                     line=dict(color=ORANGE, width=1)), i, 1)
+            for y, cc in [(80, DOWN), (20, UP)]:
+                fig.add_hline(y=y, line=dict(dash="dot", color=cc, width=1), row=i, col=1)
+            fig.update_yaxes(title_text="StochRSI", range=[0, 100], row=i, col=1)
         elif p == "MACD":
             m = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
             sg = m.ewm(span=9, adjust=False).mean()
@@ -221,7 +232,7 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
             breaks.append(dict(bounds=[hi, lo], pattern="hour"))
     fig.update_xaxes(rangebreaks=breaks, showspikes=True, spikemode="across", spikethickness=1, spikedash="dot",
                      spikecolor="#999")
-    fig.update_yaxes(showspikes=True, spikethickness=1, spikedash="dot", spikecolor="#999", side="right")
+    fig.update_yaxes(showspikes=True, spikethickness=1, spikedash="dot", spikecolor="#999", side="right", automargin=True)
     if log:
         fig.update_yaxes(type="log", row=1, col=1)
     fig.update_layout(height=560 + 130 * len(panels), margin=dict(l=10, r=10, t=30, b=20),

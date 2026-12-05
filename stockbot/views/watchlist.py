@@ -4,6 +4,7 @@ import streamlit as st
 
 import db
 import forecast as F
+import legal
 import market as M
 import ranking as K
 import technicals as TA
@@ -13,7 +14,7 @@ st.title("⭐ Η λίστα μου")
 st.caption("Οι μετοχές και τα κρύπτο που παρακολουθείς, με την τρέχουσα εικόνα τους και ειδοποιήσεις τιμής στο κινητό.")
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def load(tickers: tuple):
     return K.fetch_many(list(tickers), "2y")
 
@@ -35,7 +36,7 @@ if not wl:
 else:
     with st.spinner(f"Φόρτωση {len(wl)} συμβόλων…"):
         data = load(tuple(sorted(wl)))
-    tv = float(db.get_setting(user["id"], "target_vol", F.DEFAULT_TARGET_VOL))
+    tv = F.DEFAULT_TARGET_VOL if legal.public_mode() else float(db.get_setting(user["id"], "target_vol", F.DEFAULT_TARGET_VOL))
     q = M.quote_table(data)
     rows = []
     for _, r in q.iterrows():
@@ -59,6 +60,7 @@ else:
                            "Τελ. 30 ημέρες": st.column_config.LineChartColumn(width="small"),
                            "Προτ. θέση": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1,
                                                                          help="Η απόφαση της εφαρμογής")})
+        st.caption(legal.disclosure())
         st.caption("Πάτα μια γραμμή για πλήρη ανάλυση. «Προτ. θέση» = η απόφαση της εφαρμογής · «Τεχν. σύνοψη» = "
                    "ενημερωτικό (δεν προέβλεψε την κατεύθυνση στους ελέγχους μας).")
         if ev and ev.selection.rows:

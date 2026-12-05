@@ -21,6 +21,16 @@ def _rsi(c, n=14):
     return 100 - 100 / (1 + up / dn.replace(0, np.nan))
 
 
+def stoch_rsi(c, n_rsi=14, n_stoch=14, k=3, d=3):
+    """Stochastic RSI (14,14,3,3), κλίμακα 0–100: πού βρίσκεται το RSI μέσα στο εύρος των τελευταίων 14 τιμών του.
+    Επιστρέφει (%K, %D). Πιο «νευρικό» από το RSI: >80 υπεραγορά, <20 υπερπώληση."""
+    r = _rsi(c, n_rsi)
+    lo, hi = r.rolling(n_stoch).min(), r.rolling(n_stoch).max()
+    raw = (100 * (r - lo) / (hi - lo).replace(0, np.nan)).clip(0, 100)
+    kk = raw.rolling(k).mean()
+    return kk, kk.rolling(d).mean()
+
+
 def _atr(d, n=14):
     tr = pd.concat([d.High - d.Low, (d.High - d.Close.shift()).abs(), (d.Low - d.Close.shift()).abs()], axis=1).max(axis=1)
     return tr.ewm(alpha=1 / n, adjust=False).mean()
@@ -60,6 +70,9 @@ def oscillators(d: pd.DataFrame) -> list[dict]:
     lo9, hi9 = l.rolling(9).min(), h.rolling(9).max()
     k = (100 * (c - lo9) / (hi9 - lo9).replace(0, np.nan)).rolling(6).mean()
     add("Stochastic (9,6)", k.iloc[-1], k.iloc[-1] < 20, k.iloc[-1] > 80)
+    sk, sd = stoch_rsi(c)
+    a, b = sk.iloc[-1], sd.iloc[-1]
+    add("Stoch RSI (14)", a, a < 20 and a > b, a > 80 and a < b)
     macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
     sig = macd.ewm(span=9, adjust=False).mean()
     add("MACD (12,26)", macd.iloc[-1], macd.iloc[-1] > sig.iloc[-1], macd.iloc[-1] < sig.iloc[-1])

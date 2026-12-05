@@ -123,6 +123,7 @@ def key_stats(ticker: str, df: pd.DataFrame) -> dict:
                     "3 έτη": perf(3 * 365)},
     }
     if DEMO():
+        out["Θεμελιώδη"] = {"Τύπος": "ETF" if ticker.upper().startswith(("VWCE", "SPY", "IWDA")) else "EQUITY"}
         return out
     try:
         import yfinance as yf
@@ -133,7 +134,7 @@ def key_stats(ticker: str, df: pd.DataFrame) -> dict:
             "Μερισματική απόδοση": info.get("dividendYield"), "Beta": info.get("beta"),
             "Κλάδος": info.get("sector") or info.get("category"), "Βιομηχανία": info.get("industry"),
             "Νόμισμα": info.get("currency"), "Περιγραφή": info.get("longBusinessSummary"),
-            "Ιστοσελίδα": info.get("website"),
+            "Ιστοσελίδα": info.get("website"), "Τύπος": info.get("quoteType"),
         }
         out["Θεμελιώδη"] = {k: v for k, v in fund.items() if v not in (None, "", "Infinity")}
     except Exception:
