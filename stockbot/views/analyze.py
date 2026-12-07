@@ -11,9 +11,10 @@ import fundamentals as FU
 import legal
 import market as M
 import pandas as pd
+import plotly.graph_objects as go
+import drawchart
 import plotting as PL
 import technicals as TA
-import drawchart
 import glossary
 import mode
 import uistate
@@ -189,7 +190,9 @@ def draw_panel(fig, ticker, cdf, interval, log):
                 st.error(str(e))
     shown = {"shapes": d.get("shapes", []), "notes": _log_notes(d.get("notes", []), True) if log else d.get("notes", [])}
     drawchart.apply(fig, shown)
-    drawchart.chart(fig, key=f"dc_{ticker}", config=PL.CHART_CONFIG, uirevision=f"{ticker}|{interval}|{log}")
+    _tf = {"5 λεπτά": "5m", "15 λεπτά": "15m", "1 ώρα": "1h", "Ημέρα": "1D", "Εβδομάδα": "1W", "Μήνας": "1M"}
+    drawchart.chart(fig, key=f"dc_{ticker}", config=dict(PL.CHART_CONFIG, displayModeBar=False),
+                    uirevision=f"{ticker}|{interval}|{log}", title=f"{ticker}, {_tf.get(interval, interval)}")
 
     n_all = len(d.get("shapes", [])) + len(d.get("notes", []))
     with st.expander(f"✏️ Σχέδια με κουμπιά ({n_all} αποθηκευμένα)", expanded=False):
@@ -292,6 +295,7 @@ def draw_panel(fig, ticker, cdf, interval, log):
                 st.rerun()
 
 RISK = {"Συντηρητικό (15%)": 0.15, "Μέτριο (20%)": 0.20, "Επιθετικό (25%)": 0.25}
+
 if legal.public_mode():          # δημόσια σελίδα: ίδιο γενικό μοντέλο για όλους, όχι εξατομίκευση
     target_vol = F.DEFAULT_TARGET_VOL
 elif SIMPLE:
@@ -420,21 +424,88 @@ uistate.bind("analyze", {"iv": ("Ημέρα", list(M.INTERVALS)), "kind": (PL.KI
                          "pnl": (["Όγκος", "Προτεινόμενη θέση"], PL.PANELS), "win": ("1Ε", list(WIN)),
                          "tf": ("Ημέρα", None), "fin_per": ("Ετήσια", ["Ετήσια", "Τριμηνιαία"])})
 with tab_chart:
-    if SIMPLE:
-        # απλή προβολή: ημερήσια κεριά, μέσοι όροι 50/200, πρόγνωση· ο χρήστης διαλέγει μόνο εύρος και RSI
-        s1, s2 = st.columns([1, 1], vertical_alignment="bottom")
-        win_lab = s1.segmented_control("Περίοδος", list(WIN), key="win") or "1Ε"
-        rsis = s2.pills("Δείκτες κάτω από το διάγραμμα", ["RSI 14", "RSI 7", "Stoch RSI"], selection_mode="multi",
-                        key="simple_rsi",
-                        help="RSI 14: το κλασικό (όρια 70/30). RSI 7: πιο γρήγορο (όρια 80/20). Stoch RSI: το πιο "
-                             "γρήγορο (όρια 80/20). Μπορείς να βάλεις όσα θέλεις μαζί.") or []
-        interval, kind, log, intraday = "Ημέρα", PL.KINDS[0], False, False
-        overlays = ["SMA 50", "SMA 200", "Πρόγνωση 20 ημ."]
-        panels = (["Όγκος"] + (["RSI"] if "RSI 14" in rsis else []) + (["RSI 7"] if "RSI 7" in rsis else [])
-                  + (["Stoch RSI"] if "Stoch RSI" in rsis else []))
-        st.caption("Πορτοκαλί/μπλε γραμμές: μέσοι όροι 200 και 50 ημερών · σκιασμένη ζώνη δεξιά: πού εκτιμά το "
-                   "μοντέλο ότι θα είναι η τιμή σε 20 ημέρες.")
-    else:
+    import streamlit.components.v1 as components
+    import tvchart
+    # όπως στο Capital.gr: Ιστορικό · Intraday · Τεχν. Ανάλυση · Τεχν. Αν. Στατικό · Metastock
+    c_hist, c_intra, c_tv, c_static, c_ms, c_draw = st.tabs(
+        ["Ιστορικό", "Intraday", "Τεχν. Ανάλυση", "Τεχν. Αν. Στατικό", "Metastock", "✏️ Τα σχέδιά μου (αποθηκεύονται)"],
+        default="Τεχν. Ανάλυση")
+    with c_tv:
+        components.html(tvchart.html(ticker), height=680)
+        st.caption("Διάγραμμα TradingView: αριστερά τα εργαλεία σχεδίασης (γραμμές, Fibonacci, κείμενο, μέτρηση…), "
+                   "πάνω διάστημα (1D, ώρες), τύπος κεριών, **Indicators** (RSI, Stoch RSI, MACD… — στις ρυθμίσεις "
+                   "του RSI αλλάζεις 14 ↔ 7), κάτω εύρος και log. ⚠️ Τα σχέδια δεν αποθηκεύονται όταν κλείσεις τη "
+                   "σελίδα· για να σχεδιάσεις και να **κρατηθεί για πάντα**, χρησιμοποίησε την καρτέλα "
+                   "«✏️ Τα σχέδιά μου».")
+    with c_hist:
+        hp = st.segmented_control("Περίοδος", ["1 μήνας", "3 μήνες", "6 μήνες", "1 έτος", "5 έτη", "Όλα"],
+                                  default="3 μήνες", key="hist_rng")
+        days = {"1 μήνας": 31, "3 μήνες": 92, "6 μήνες": 183, "1 έτος": 366, "5 έτη": 1827}.get(hp)
+        h = df if days is None else df[df.index >= df.index[-1] - pd.Timedelta(days=days)]
+        ht = pd.DataFrame({"Ημερομηνία": h.index.strftime("%d/%m/%Y"), "Άνοιγμα": h.Open, "Υψηλό": h.High,
+                           "Χαμηλό": h.Low, "Κλείσιμο": h.Close, "Μεταβολή %": h.Close.pct_change() * 100,
+                           "Όγκος": h.Volume})[::-1]
+        st.dataframe(ht.style.format({"Άνοιγμα": "{:,.2f}", "Υψηλό": "{:,.2f}", "Χαμηλό": "{:,.2f}",
+                                      "Κλείσιμο": "{:,.2f}", "Μεταβολή %": "{:+.2f}%", "Όγκος": "{:,.0f}"}, na_rep="–")
+                     .map(lambda v: f"color: {'#1a9850' if v > 0 else '#d73027' if v < 0 else '#777'}",
+                          subset=["Μεταβολή %"]),
+                     hide_index=True, width="stretch", height=420)
+        st.download_button("⬇️ Λήψη σε Excel/CSV", ht.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+                           f"{ticker}_istoriko.csv", "text/csv", key="hist_dl")
+    with c_intra:
+        try:
+            idf = intraday_data(ticker, "5 λεπτά")
+        except Exception:
+            idf = None
+        if idf is None or len(idf) == 0:
+            st.info("Δεν υπάρχουν ενδοημερήσια δεδομένα αυτή τη στιγμή.")
+        else:
+            idx = idf.index.tz_convert("Europe/Athens") if getattr(idf.index, "tz", None) is not None else idf.index
+            idf = idf.set_axis(idx.tz_localize(None) if getattr(idx, "tz", None) is not None else idx)
+            day = idf[idf.index.date == idf.index[-1].date()]
+            prev = float(idf.Close[idf.index.date < idf.index[-1].date()].iloc[-1]) if (idf.index.date < idf.index[-1].date()).any() else float(day.Open.iloc[0])
+            chg = float(day.Close.iloc[-1]) / prev - 1
+            col = "#1a9850" if chg >= 0 else "#d73027"
+            i1, i2, i3, i4 = st.columns(4)
+            i1.metric("Τελευταία", f"{day.Close.iloc[-1]:,.2f}", f"{chg:+.2%}")
+            i2.metric("Υψηλό ημέρας", f"{day.High.max():,.2f}")
+            i3.metric("Χαμηλό ημέρας", f"{day.Low.min():,.2f}")
+            i4.metric("Όγκος ημέρας", M.fmt_big(float(day.Volume.sum())))
+            fi = go.Figure()
+            fi.add_scatter(x=day.index, y=day.Close, mode="lines", line=dict(color=col, width=2), name="Τιμή")
+            fi.add_hline(y=prev, line_dash="dot", line_color="#888", annotation_text=f"Προηγ. κλείσιμο {prev:,.2f}")
+            fi.add_bar(x=day.index, y=day.Volume, yaxis="y2", marker_color="rgba(120,120,120,0.35)", name="Όγκος")
+            lo, hi = float(min(day.Low.min(), prev)), float(max(day.High.max(), prev))
+            fi.update_layout(height=420, margin=dict(l=10, r=10, t=10, b=10), showlegend=False, hovermode="x unified",
+                             yaxis=dict(range=[lo - (hi - lo) * 0.05, hi + (hi - lo) * 0.05], side="right"),
+                             yaxis2=dict(overlaying="y", range=[0, float(day.Volume.max()) * 4], visible=False))
+            st.plotly_chart(fi, width="stretch", config={"displaylogo": False})
+            st.caption(f"Κεριά 5 λεπτών της τελευταίας συνεδρίασης ({day.index[-1]:%d/%m/%Y}, ώρα Ελλάδας). "
+                       + ("Μετοχές Αθήνας: καθυστέρηση ~15 λεπτών." if ticker.upper().endswith(".AT") else ""))
+    with c_static:
+        st.caption("Στατικό διάγραμμα με έτοιμους δείκτες (όπως το «Τεχν. Αν. Στατικό» του Capital): κεριά, "
+                   "μέσοι όροι 50/200, όγκος, RSI 14, RSI 7, Stoch RSI και MACD, μαζί με την πρόγνωση 20 ημερών.")
+        sp = st.segmented_control("Εύρος", ["3Μ", "6Μ", "1Ε", "2Ε", "5Ε"], default="1Ε", key="static_rng")
+        sw = {"3Μ": 0.25, "6Μ": 0.5, "1Ε": 1, "2Ε": 2, "5Ε": 5}[sp or "1Ε"]
+        sfig = PL.pro_chart(df, ticker, fc, "Κεριά", ["SMA 50", "SMA 200", "Πρόγνωση 20 ημ."],
+                            ["Όγκος", "RSI", "RSI 7", "Stoch RSI", "MACD"], False, False, int(sw * ANN),
+                            crypto=bool(fc.get("crypto")))
+        st.plotly_chart(sfig, width="stretch", config={"staticPlot": True})
+    with c_ms:
+        st.markdown("Λήψη των ημερήσιων τιμών σε **μορφή Metastock (ASCII)** για να τις φορτώσεις σε Metastock, "
+                    "AmiBroker ή άλλο πρόγραμμα τεχνικής ανάλυσης.")
+        msym = ticker.upper().removesuffix(".AT")
+        ms = pd.DataFrame({"<TICKER>": msym, "<PER>": "D", "<DTYYYYMMDD>": df.index.strftime("%Y%m%d"),
+                           "<OPEN>": df.Open.round(4), "<HIGH>": df.High.round(4), "<LOW>": df.Low.round(4),
+                           "<CLOSE>": df.Close.round(4), "<VOL>": df.Volume.fillna(0).astype("int64")})
+        st.dataframe(ms.tail(10)[::-1], hide_index=True, width="stretch")
+        st.caption(f"{len(ms):,} ημέρες, από {df.index[0]:%d/%m/%Y} έως {df.index[-1]:%d/%m/%Y}.")
+        st.download_button(f"⬇️ Λήψη {msym}.txt (Metastock ASCII)", ms.to_csv(index=False).encode(),
+                           f"{msym}.txt", "text/plain", key="ms_dl", type="primary")
+    with c_draw:
+        st.caption("Εδώ ό,τι σχεδιάζεις (γραμμές, ζώνες, σημειώσεις, ελεύθερο σχέδιο) **αποθηκεύεται αυτόματα για πάντα**, "
+                   "ανά σύμβολο, με ιστορικό εκδόσεων για επαναφορά. Τα βρίσκεις και στο «Αποθηκευμένες αναλύσεις → "
+                   "✏️ Τα σχέδιά μου».")
         k1, k2, k3 = st.columns([3, 2, 1])
         interval = k1.segmented_control("Διάστημα κεριού", list(M.INTERVALS), key="iv") or "Ημέρα"
         kind = k2.selectbox("Τύπος", PL.KINDS, key="kind", help=glossary.short("Κεριά"))
@@ -444,33 +515,26 @@ with tab_chart:
         overlays = k4.multiselect("Δείκτες στην τιμή", PL.OVERLAYS, key="ovl", help=glossary.overlays_help())
         panels = k5.multiselect("Πάνελ κάτω", PL.PANELS, key="pnl", help=glossary.panels_help())
         win_lab = k6.selectbox("Εύρος", list(WIN), key="win", disabled=intraday)
-    try:
-        if intraday:
-            cdf = intraday_data(ticker, interval)
-            window = None
-        elif M.INTERVALS[interval] in ("W", "ME"):
-            cdf = TA.resample(df, M.INTERVALS[interval])
-            window = None if WIN[win_lab] is None else max(int(WIN[win_lab] * (52 if interval == "Εβδομάδα" else 12)), 12)
-        else:
-            cdf = df
-            window = None if WIN[win_lab] is None else int(WIN[win_lab] * ANN)
-        fig = PL.pro_chart(cdf, ticker, fc if interval == "Ημέρα" else None, kind, overlays, panels, log,
-                           intraday, window, crypto=bool(fc.get("crypto")))
-        if st.session_state.get("classic_chart"):
-            drawchart.apply(fig, db.get_drawings(user["id"], ticker))   # τα σχέδια φαίνονται, χωρίς επεξεργασία
-            st.plotly_chart(fig, width="stretch", config=PL.CHART_CONFIG)
-        else:
-            draw_panel(fig, ticker, cdf, interval, log)
-        st.toggle("Δεν βλέπεις κεριά στο διάγραμμα; Δείξ' το με τον απλό τρόπο (χωρίς τα κουμπιά σχεδίασης)",
-                  key="classic_chart")
-        st.caption("🖱️ Σύρε για μετακίνηση, ροδέλα για zoom, διπλό κλικ για επαναφορά. Τα σχέδιά σου "
-                   "**σώζονται αυτόματα** (ανά σύμβολο) και ξαναεμφανίζονται όποτε το ανοίξεις." +
-                   (" Ενδοημερήσια: το τελευταίο κερί είναι ζωντανό· η πρόγνωση και η θέση βγαίνουν μόνο από ημερήσια."
-                    if intraday else ""))
-        glossary.expander()
-    except Exception as e:
-        st.error(f"Δεν ήταν δυνατή η δημιουργία του διαγράμματος: {e}")
-        fig = PL.pro_chart(df, ticker, fc, window=ANN)
+        try:
+            if intraday:
+                cdf = intraday_data(ticker, interval)
+                window = None
+            elif M.INTERVALS[interval] in ("W", "ME"):
+                cdf = TA.resample(df, M.INTERVALS[interval])
+                window = None if WIN[win_lab] is None else max(int(WIN[win_lab] * (52 if interval == "Εβδομάδα" else 12)), 12)
+            else:
+                cdf = df
+                window = None if WIN[win_lab] is None else int(WIN[win_lab] * ANN)
+            TF = {"5 λεπτά": "5m", "15 λεπτά": "15m", "1 ώρα": "1h", "Ημέρα": "1D", "Εβδομάδα": "1W", "Μήνας": "1M"}
+            dfig = PL.pro_chart(cdf, ticker, fc if interval == "Ημέρα" else None, kind, overlays, panels, log,
+                                intraday, window, crypto=bool(fc.get("crypto")), tf=TF.get(interval, interval))
+            draw_panel(dfig, ticker, cdf, interval, log)
+            st.caption("🖱️ Σύρε για μετακίνηση, ροδέλα για zoom, διπλό κλικ για επαναφορά.")
+        except Exception as e:
+            st.error(f"Δεν ήταν δυνατή η δημιουργία του διαγράμματος: {e}")
+    # για την αποθήκευση ανάλυσης στο χαρτοφυλάκιο κρατάμε ένα στατικό διάγραμμα με την πρόγνωση
+    fig = PL.pro_chart(df, ticker, fc, window=ANN)
+    drawchart.apply(fig, db.get_drawings(user["id"], ticker))     # η αποθηκευμένη ανάλυση κρατάει και τα σχέδια
 
     st.markdown("#### Βασικά στοιχεία")
     left, right = st.columns(2)

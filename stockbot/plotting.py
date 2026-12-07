@@ -7,6 +7,7 @@ from plotly.subplots import make_subplots
 import forecast as F
 
 UP, DOWN, GREY, BLUE, ORANGE, PURPLE = "#1a9850", "#d73027", "#bbbbbb", "#4575b4", "#f46d43", "#762a83"
+TV_UP, TV_DN = "#26a69a", "#ef5350"                 # χρώματα κεριών όπως TradingView / Capital.gr
 
 
 def build_figure(ticker: str, name: str, df: pd.DataFrame, fc: dict, days: int = 504) -> go.Figure:
@@ -99,7 +100,7 @@ def heikin_ashi(d: pd.DataFrame) -> pd.DataFrame:
 
 def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str = "Κεριά",
               overlays=("SMA 50", "SMA 200"), panels=("Όγκος",), log: bool = False, intraday: bool = False,
-              window: int | None = None, crypto: bool = False) -> go.Figure:
+              window: int | None = None, crypto: bool = False, tf: str = "1D") -> go.Figure:
     """Διάγραμμα σε στυλ πλατφόρμας: ό,τι επιλέγει ο χρήστης, με zoom/pan και εργαλεία σχεδίασης.
     Οι δείκτες υπολογίζονται σε ΟΛΟ το ιστορικό και μετά κόβεται το παράθυρο (σωστοί μέσοι από την αρχή)."""
     if getattr(df.index, "tz", None) is not None:          # ημερομηνίες χωρίς ζώνη ώρας για τον browser
@@ -108,6 +109,8 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
     full = df
     d = df.tail(window) if window else df
     panels = [p for p in panels if not (p == "Προτεινόμενη θέση" and (intraday or fc is None))]
+    show_vol = "Όγκος" in panels                         # ο όγκος μπαίνει κάτω μέσα στο διάγραμμα, όπως στο Capital
+    panels = [p for p in panels if p != "Όγκος"]
     heights = [0.62] + [0.38 / max(len(panels), 1)] * len(panels) if panels else [1.0]
     fig = make_subplots(rows=1 + len(panels), cols=1, shared_xaxes=True, vertical_spacing=0.02,
                         row_heights=heights)
@@ -117,10 +120,12 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
     src = heikin_ashi(d) if kind == "Heikin-Ashi" else d
     if kind in ("Κεριά", "Heikin-Ashi"):
         fig.add_trace(go.Candlestick(x=d.index, open=src.Open, high=src.High, low=src.Low, close=src.Close, name=ticker,
-                                     increasing_line_color=UP, decreasing_line_color=DOWN, showlegend=False), 1, 1)
+                                     increasing=dict(line=dict(color=TV_UP, width=1), fillcolor=TV_UP),
+                                     decreasing=dict(line=dict(color=TV_DN, width=1), fillcolor=TV_DN),
+                                     showlegend=False), 1, 1)
     elif kind == "Ράβδοι OHLC":
         fig.add_trace(go.Ohlc(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close, name=ticker,
-                              increasing_line_color=UP, decreasing_line_color=DOWN, showlegend=False), 1, 1)
+                              increasing_line_color=TV_UP, decreasing_line_color=TV_DN, showlegend=False), 1, 1)
     else:
         fig.add_trace(go.Scatter(x=d.index, y=d.Close, name=ticker, showlegend=False, line=dict(color=BLUE, width=1.6),
                                  fill="tozeroy" if kind == "Περιοχή" else None,
@@ -167,10 +172,25 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
                 fig.add_trace(go.Scatter(x=fut, y=fc["price"] * np.exp(lo * sig), fill="tonexty", line=dict(width=0),
                                          fillcolor=f"rgba(69,117,180,{alpha})", name=lab), 1, 1)
 
-    # τελευταία τιμή (οριζόντια γραμμή με ετικέτα, όπως στις πλατφόρμες)
+    # όγκος: ράβδοι στο κάτω μέρος του διαγράμματος τιμής (δικός του αόρατος άξονας)
+    if show_vol and "Volume" in d and d.Volume.fillna(0).sum() > 0:
+        vc = np.where(d.Close >= d.Open, "rgba(38,166,154,0.45)", "rgba(239,83,80,0.45)")
+        fig.add_trace(go.Bar(x=d.index, y=d.Volume, marker_color=vc, marker_line_width=0, name="Όγκος",
+                             showlegend=False, xaxis="x", yaxis="y99"))
+        fig.update_layout(yaxis99=dict(overlaying="y", anchor="x", range=[0, float(d.Volume.max()) * 5],
+                                       visible=False, showgrid=False, fixedrange=True))
+
+    # τελευταία τιμή: διακεκομμένη γραμμή + χρωματιστό πλαίσιο στον άξονα, όπως στην TradingView
     lastp = float(d.Close.iloc[-1])
-    fig.add_hline(y=lastp, line=dict(color=UP if d.Close.iloc[-1] >= d.Close.iloc[-2] else DOWN, width=0.8, dash="dot"),
-                  annotation_text=f"{lastp:,.2f}", annotation_position="right", row=1, col=1)
+    lc = TV_UP if len(d) < 2 or d.Close.iloc[-1] >= d.Close.iloc[-2] else TV_DN
+    fig.add_hline(y=lastp, line=dict(color=lc, width=0.8, dash="dot"), row=1, col=1)
+    fig.add_annotation(xref="paper", x=1, xanchor="right", yref="y", y=float(np.log10(lastp)) if log and lastp > 0 else lastp,
+                       text=f"{lastp:,.2f}", showarrow=False, bgcolor=lc, xshift=-1, font=dict(color="white", size=11, weight="bold"),
+                       borderpad=3, name="last")
+    # το όνομα αχνά στο φόντο (watermark)
+    wm = ticker.upper().removesuffix(".AT")
+    fig.add_annotation(xref="x domain", yref="y domain", x=0.5, y=0.55, text=f"{wm}, {tf}", showarrow=False,
+                       font=dict(size=64, color="rgba(120,120,120,0.12)"), name="wm")
 
     # --- κάτω πάνελ ---
     for i, p in enumerate(panels, start=2):
@@ -235,12 +255,15 @@ def pro_chart(df: pd.DataFrame, ticker: str, fc: dict | None = None, kind: str =
         lo, hi = float(tod.min()), float(tod.max()) + step
         if 0 < lo < hi < 24:
             breaks.append(dict(bounds=[hi, lo], pattern="hour"))
-    fig.update_xaxes(rangebreaks=breaks, showspikes=True, spikemode="across", spikethickness=1, spikedash="dot",
-                     spikecolor="#999")
-    fig.update_yaxes(showspikes=True, spikethickness=1, spikedash="dot", spikecolor="#999", side="right", automargin=True)
+    fig.update_xaxes(rangebreaks=breaks, showspikes=True, spikemode="across", spikethickness=1, spikedash="dash",
+                     spikecolor="#9598a1", spikesnap="cursor", gridcolor="#f0f3fa", linecolor="#d1d4dc", showline=True)
+    fig.update_yaxes(showspikes=True, spikemode="across", spikethickness=1, spikedash="dash", spikecolor="#9598a1",
+                     side="right", automargin=True, gridcolor="#f0f3fa", linecolor="#d1d4dc", showline=True,
+                     tickfont=dict(size=11))
     if log:
         fig.update_yaxes(type="log", row=1, col=1)
-    fig.update_layout(height=560 + 130 * len(panels), margin=dict(l=10, r=10, t=30, b=20),
+    fig.update_layout(height=560 + 130 * len(panels), margin=dict(l=10, r=72, t=30, b=20),
+                      plot_bgcolor="white", font=dict(color="#131722"),
                       xaxis_rangeslider_visible=False, hovermode="x unified", dragmode="pan",
                       newshape=dict(line=dict(color="#ff7f0e", width=2)),
                       legend=dict(orientation="h", y=1.0, x=0, xanchor="left", yanchor="bottom", font=dict(size=11)))

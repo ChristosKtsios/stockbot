@@ -33,11 +33,11 @@ def apply(fig, drawings: dict):
     return fig
 
 
-def chart(fig, key: str, config: dict | None = None, uirevision: str | None = None):
+def chart(fig, key: str, config: dict | None = None, uirevision: str | None = None, title: str = ""):
     """Εμφανίζει το διάγραμμα. Επιστρέφει {'shapes': [...], 'notes': [...], 'seq': n} όταν αλλάξουν τα σχέδια."""
     fig.update_layout(newshape=dict(name=USER, line=dict(color="#ff7f0e", width=2), fillcolor="rgba(255,127,14,0.12)"),
                       uirevision=uirevision or key)
-    return _component(fig=fig.to_json(), config=config or {}, key=key, default=None)
+    return _component(fig=fig.to_json(), config=config or {}, title=title, key=key, default=None)
 
 
 def same(a: dict | None, b: dict | None) -> bool:
