@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script src="./plotly.min.js"></script>
+<style>
+html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;color:#131722}
+#wrap{display:flex;border:1px solid #e0e3eb;border-radius:4px;overflow:hidden}
+#tb{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 3px;width:44px;flex:none;
+  border-right:1px solid #e0e3eb;background:#fff}
+#tb button,#tb label{font-size:18px;line-height:1;border:0;background:transparent;color:#131722;border-radius:4px;
+  width:36px;height:36px;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#tb button:hover,#tb label:hover{background:#f0f3fa}
+#tb button.on{background:#e3effd;color:#2962ff;box-shadow:inset 2px 0 0 #2962ff}
+#tb .sep{width:28px;height:1px;background:#e0e3eb;margin:4px 0}
+#tb input[type=color]{width:22px;height:22px;border:0;padding:0;background:none;cursor:pointer}
+#tb select{font-size:11px;border:1px solid #e0e3eb;border-radius:3px;background:#fff;color:#131722;width:38px;padding:1px}
+#main{flex:1;position:relative;min-width:0}
+#leg{position:absolute;left:10px;top:6px;z-index:5;pointer-events:none;font-size:13px;line-height:1.5;
+  background:rgba(255,255,255,.75);padding:1px 4px;border-radius:3px}
+#leg b{font-size:15px;font-weight:600;margin-right:8px}
+#leg .k{color:#787b86;margin:0 2px 0 8px}
+#leg .ind{font-size:12px}
+#wm{position:absolute;z-index:1;pointer-events:none;color:rgba(120,120,120,.12);font-size:64px;font-weight:600;
+  white-space:nowrap;transform:translate(-50%,-50%);display:none}
+#last{position:absolute;z-index:6;pointer-events:none;color:#fff;font-size:11.5px;font-weight:600;padding:2px 5px;
+  border-radius:2px;display:none;transform:translateY(-50%)}
+#hint{position:absolute;right:80px;top:8px;z-index:5;font-size:11.5px;color:#787b86;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="wrap">
+<div id="tb">
+  <button data-m="pan" title="Μετακίνηση (σύρε) · ροδέλα για zoom">✥</button>
+  <button data-m="zoom" title="Zoom: τράβα ένα παράθυρο">🔍</button>
+  <span class="sep"></span>
+  <button data-m="drawline" title="Γραμμή τάσης: πάτα και σύρε">╱</button>
+  <button data-m="drawopenpath" title="Ελεύθερο σχέδιο (πινέλο)">🖌️</button>
+  <button data-m="drawrect" title="Ορθογώνιο / ζώνη">▭</button>
+  <button data-m="drawcircle" title="Κύκλος / έλλειψη">◯</button>
+  <span class="sep"></span>
+  <label title="Χρώμα νέων σχεδίων"><input type="color" id="col" value="#2962ff"></label>
+  <label title="Πάχος γραμμής" style="height:28px"><select id="wid"><option value="1">1px</option><option value="2" selected>2px</option><option value="4">4px</option></select></label>
+  <span class="sep"></span>
+  <button id="erase" title="Γόμα: πάτα πάνω σε ένα σχέδιο για να το σβήσεις">🧽</button>
+  <button id="undo" title="Αναίρεση: σβήνει το τελευταίο σχέδιο">↶</button>
+  <button id="reset" title="Επαναφορά προβολής">⟲</button>
+  <span class="sep"></span>
+  <button id="snap" title="Λήψη εικόνας του διαγράμματος (PNG)">📷</button>
+</div>
+<div id="main"><div id="wm"></div><div id="leg"></div><div id="last"></div><div id="hint"></div><div id="c"></div></div>
+</div>
+<script>
+// Ελάχιστο πρωτόκολλο Streamlit components (χωρίς npm): ready → render → setComponentValue / setFrameHeight
+function send(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*"); }
+const gd = document.getElementById("c");
+let inited = false, timer = null, lastSent = "", seq = 0, curMode = null;
+const sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // μοναδικό ανά φόρτωση
+
+function userShapes() {
+  return (gd.layout.shapes || []).filter(s => s && s.name === "u").map(s => {
+    const o = {};
+    ["type", "x0", "y0", "x1", "y1", "xref", "yref", "path", "opacity", "fillcolor", "editable", "name", "layer"]
+      .forEach(k => { if (s[k] !== undefined) o[k] = s[k]; });
+    if (s.line) o.line = {color: s.line.color, width: s.line.width, dash: s.line.dash};
+    if (s.label && s.label.text) o.label = {text: s.label.text, textposition: s.label.textposition, font: s.label.font};
+    return o;
+  });
+}
+function userNotes() {
+  return (gd.layout.annotations || []).filter(a => a && a.name === "u").map(a => ({
+    x: a.x, y: a.y, text: a.text, xref: a.xref, yref: a.yref, showarrow: a.showarrow, ax: a.ax, ay: a.ay,
+    arrowhead: a.arrowhead, bgcolor: a.bgcolor, bordercolor: a.bordercolor, font: a.font, name: "u", captureevents: false
+  }));
+}
+const HINT = {pan: "Σύρε για να μετακινήσεις · ροδέλα για zoom", zoom: "Τράβα ένα παράθυρο για μεγέθυνση",
+  drawline: "Πάτα και σύρε για γραμμή τάσης", drawopenpath: "Ζωγράφισε ελεύθερα με το ποντίκι ή το δάχτυλο",
+  drawrect: "Πάτα και σύρε για ορθογώνιο", drawcircle: "Πάτα και σύρε για κύκλο"};
+function mark(m) {
+  document.querySelectorAll("#tb button[data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  document.getElementById("hint").textContent = (HINT[m] || "") + (m && m.startsWith("draw") ? " · σώζεται αυτόματα" : "");
+}
+document.querySelectorAll("#tb button[data-m]").forEach(b => b.addEventListener("click", () => {
+  if (!inited) return;
+  if (typeof erasing !== "undefined" && erasing) { erasing = false; document.getElementById("erase").classList.remove("on"); }
+  curMode = b.dataset.m;
+  Plotly.relayout(gd, {dragmode: b.dataset.m}); mark(b.dataset.m);
+}));
+function styleNew() {
+  const c = document.getElementById("col").value, w = +document.getElementById("wid").value;
+  if (inited) Plotly.relayout(gd, {"newshape.line.color": c, "newshape.line.width": w, "newshape.fillcolor": c + "22"});
+}
+document.getElementById("col").addEventListener("input", styleNew);
+document.getElementById("wid").addEventListener("change", styleNew);
+let erasing = false;
+function delShape(i) {
+  const sh = (gd.layout.shapes || []).slice();
+  if (i < 0 || i >= sh.length || !sh[i] || sh[i].name !== "u") return false;
+  sh.splice(i, 1); Plotly.relayout(gd, {shapes: sh}); return true;
+}
+document.getElementById("erase").addEventListener("click", () => {
+  if (!inited) return;
+  erasing = !erasing;
+  if (erasing) { curMode = "pan"; Plotly.relayout(gd, {dragmode: "pan"}); mark(""); }
+  document.getElementById("erase").classList.toggle("on", erasing);
+  document.getElementById("hint").textContent = erasing ? "Πάτα πάνω σε ένα σχέδιο για να το σβήσεις" : "";
+  if (!erasing) mark("pan");
+});
+gd.addEventListener("mousedown", (e) => {          // η γόμα: ποιο σχέδιο βρίσκεται κάτω από τον κέρσορα;
+  if (!erasing) return;
+  const paths = [...gd.querySelectorAll(".shapelayer path[data-index]")];
+  let best = -1, bestD = 12;
+  for (const p of paths) {
+    const r = p.getBoundingClientRect();
+    if (e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8) continue;
+    const len = p.getTotalLength ? p.getTotalLength() : 0, ctm = p.getScreenCTM();
+    if (!len || !ctm) continue;
+    for (let t = 0; t <= len; t += Math.max(2, len / 200)) {
+      const q = p.getPointAtLength(t), x = ctm.a * q.x + ctm.c * q.y + ctm.e, y = ctm.b * q.x + ctm.d * q.y + ctm.f;
+      const d = Math.hypot(x - e.clientX, y - e.clientY);
+      if (d < bestD) { bestD = d; best = +p.getAttribute("data-index"); }
+    }
+  }
+  if (best >= 0 && delShape(best)) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+document.getElementById("undo").addEventListener("click", () => {
+  if (!inited) return;
+  const sh = gd.layout.shapes || [];
+  for (let i = sh.length - 1; i >= 0; i--) if (sh[i] && sh[i].name === "u") { delShape(i); return; }
+  document.getElementById("hint").textContent = "Δεν υπάρχει σχέδιο για αναίρεση";
+});
+document.getElementById("reset").addEventListener("click", () => {
+  if (inited) Plotly.relayout(gd, {"xaxis.autorange": true, "yaxis.autorange": true});
+});
+// ---- υπόμνημα O/H/L/C πάνω αριστερά (όπως TradingView), ενημερώνεται με το ποντίκι ----
+let LEG = {title: ""};
+let DEC = 2;
+const f2 = v => (v == null || isNaN(v)) ? "–" : (+v).toLocaleString("en-US", {minimumFractionDigits: DEC, maximumFractionDigits: DEC});
+// ετικέτα τελευταίας τιμής πάνω στον άξονα τιμών (όπως TradingView)
+let LAST = null, WM = "";
+function placeWm() {
+  const el = document.getElementById("wm"), fl = gd._fullLayout;
+  if (!WM || !fl || !fl.yaxis) { el.style.display = "none"; return; }
+  const ya = fl.yaxis, sz = fl._size;
+  el.textContent = WM;
+  el.style.left = (sz.l + sz.w / 2) + "px";
+  el.style.top = (ya._offset + ya._length * 0.45) + "px";
+  el.style.display = "block";
+}
+function placeLast() {
+  placeWm();
+  const el = document.getElementById("last"), fl = gd._fullLayout;
+  if (!LAST || !fl || !fl.yaxis) { el.style.display = "none"; return; }
+  const ya = fl.yaxis, y = ya.l2p(LAST.y) + ya._offset, r = ya.range.map(v => ya.l2p(v) + ya._offset);
+  if (y < Math.min(...r) || y > Math.max(...r)) { el.style.display = "none"; return; }
+  el.textContent = LAST.text; el.style.background = LAST.bg;
+  el.style.left = (fl._size.l + fl._size.w + 1) + "px"; el.style.top = y + "px"; el.style.display = "block";
+}
+const fv = v => v == null ? "–" : v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v);
+function legendAt(i) {
+  const tr = gd._fullData || [];
+  const pr = tr.find(t => t.type === "candlestick" || t.type === "ohlc");
+  let h = `<b>${LEG.title}</b>`;
+  if (pr && pr.close && pr.close.length) {
+    if (i == null || i >= pr.close.length) i = pr.close.length - 1;
+    const o = pr.open[i], hi = pr.high[i], lo = pr.low[i], c = pr.close[i];
+    const prev = i > 0 ? pr.close[i - 1] : o, ch = c - prev, col = c >= o ? "#26a69a" : "#ef5350";
+    h += ["O", o, "H", hi, "L", lo, "C", c].map((v, k) => k % 2 ? `<span style="color:${col}">${f2(v)}</span>` : `<span class="k">${v}</span>`).join("");
+    h += ` <span style="color:${col}">${ch >= 0 ? "+" : ""}${f2(ch)} (${ch >= 0 ? "+" : ""}${(prev ? ch / prev * 100 : 0).toFixed(2)}%)</span>`;
+    const vt = tr.find(t => t.name === "Όγκος" && t.type === "bar");
+    if (vt && vt.y) h += `<br><span class="ind"><span class="k" style="margin-left:0">Vol</span><span style="color:${col}">${fv(vt.y[i])}</span></span>`;
+    const ind = tr.filter(t => t.type === "scatter" && t.name && t.y && t.y.length === pr.close.length && t.hoverinfo !== "skip" && t.showlegend !== false)
+      .map(t => `<span class="k" style="margin-left:0">${t.name}</span><span style="color:${(t.line && t.line.color) || "#131722"}">${f2(t.y[i])}</span>`);
+    if (ind.length) h += `<br><span class="ind">${ind.join(" &nbsp; ")}</span>`;
+    const x = pr.x[i]; if (x != null) h += `<br><span class="ind k" style="margin-left:0">${String(x).replace("T", " ").slice(0, 16).replace(" 00:00", "")}</span>`;
+  }
+  document.getElementById("leg").innerHTML = h;
+}
+document.getElementById("snap").addEventListener("click", () => {
+  if (inited) Plotly.downloadImage(gd, {format: "png", filename: (LEG.title || "chart").replace(/[^\w.-]+/g, "_"), scale: 2});
+});
+function push() {
+  const v = {shapes: userShapes(), notes: userNotes()};
+  const s = JSON.stringify(v);
+  if (s === lastSent) return;
+  lastSent = s;
+  v.seq = sid + "-" + (++seq);
+  send("streamlit:setComponentValue", {value: v, dataType: "json"});
+}
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "streamlit:render") return;
+  const a = e.data.args;
+  const fig = JSON.parse(a.fig);
+  const cfg = Object.assign({responsive: true}, a.config || {});
+  // το εργαλείο και το χρώμα που διάλεξε ο χρήστης μένουν μετά από κάθε ανανέωση
+  if (curMode) fig.layout.dragmode = curMode; else curMode = fig.layout.dragmode || "pan";
+  LEG.title = a.title || "";
+  const la = (fig.layout.annotations || []).find(x => x && x.name === "last");
+  if (la) { LAST = {y: la.y, text: la.text, bg: la.bgcolor};
+    const v = parseFloat(String(la.text).replace(/,/g, "")); DEC = Math.abs(v) < 1 ? 6 : Math.abs(v) < 10 ? 4 : 2; }
+  // το όνομα στο φόντο γίνεται απλό HTML (δεν «πιάνει» το ποντίκι όταν σχεδιάζεις από πάνω του)
+  const wa = (fig.layout.annotations || []).find(x => x && x.name === "wm");
+  WM = wa ? wa.text : "";
+  fig.layout.annotations = (fig.layout.annotations || []).filter(x => !(x && (x.name === "last" || x.name === "wm")));
+  gd.style.height = (fig.layout.height || 600) + "px";
+  fig.layout.hovermode = "x"; fig.layout.showlegend = false;
+  (fig.data || []).forEach(t => { if (t.hoverinfo !== "skip") t.hoverinfo = "none"; });
+  const c0 = document.getElementById("col").value, w0 = +document.getElementById("wid").value;
+  fig.layout.newshape = Object.assign({}, fig.layout.newshape || {}, {name: "u", fillcolor: c0 + "22",
+    line: Object.assign({}, (fig.layout.newshape || {}).line || {}, {color: c0, width: w0})});
+  if (!inited) {
+    Plotly.newPlot(gd, fig.data, fig.layout, cfg).then(() => {
+      lastSent = JSON.stringify({shapes: userShapes(), notes: userNotes()});
+      mark(curMode); legendAt(null);
+      gd.on("plotly_hover", (ev) => { const p = (ev.points || [])[0]; if (p) legendAt(p.pointNumber); });
+      gd.on("plotly_unhover", () => legendAt(null));
+      gd.on("plotly_afterplot", placeLast);
+      gd.on("plotly_relayout", (ev) => {
+        const keys = Object.keys(ev || {});
+        if (keys.some(k => k.startsWith("shapes") || k.startsWith("annotations"))) {
+          clearTimeout(timer); timer = setTimeout(push, 400);       // αποθήκευση λίγο μετά την τελευταία κίνηση
+        }
+      });
+    });
+    inited = true;
+  } else {
+    // Αν ο χρήστης σχεδίασε κάτι που δεν έχει φτάσει ακόμα στον server, κρατάμε τα δικά του σχέδια
+    const localNow = JSON.stringify({shapes: userShapes(), notes: userNotes()});
+    const unsent = localNow !== lastSent;
+    if (unsent) {
+      const keepS = userShapes(), keepN = userNotes();
+      fig.layout.shapes = (fig.layout.shapes || []).filter(x => x.name !== "u").concat(keepS);
+      fig.layout.annotations = (fig.layout.annotations || []).filter(x => x.name !== "u").concat(keepN);
+    }
+    Plotly.react(gd, fig.data, fig.layout, cfg).then(() => {
+      if (unsent) { clearTimeout(timer); timer = setTimeout(push, 300); }
+      else lastSent = JSON.stringify({shapes: userShapes(), notes: userNotes()});
+      legendAt(null);
+    });
+  }
+  send("streamlit:setFrameHeight", {height: (fig.layout.height || 600) + 6});
+});
+// Όταν το διάγραμμα είναι σε κρυφή καρτέλα, ζωγραφίζεται με πλάτος 0 και τα κείμενα μετριούνται λάθος·
+// μόλις γίνει ορατό, το ξαναζωγραφίζουμε.
+let lastW = 0;
+new ResizeObserver(() => {
+  const w = document.body.clientWidth;
+  if (inited && w > 0 && Math.abs(w - lastW) > 2) { lastW = w; Plotly.react(gd, gd.data, gd.layout).then(() => legendAt(null)); }
+}).observe(document.body);
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+pandas
+numpy
+yfinance
+streamlit>=1.67
+plotly
+sqlalchemy>=2.0
+psycopg2-binary
+authlib>=1.3.2
