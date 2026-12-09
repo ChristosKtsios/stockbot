@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="./plotly.min.js"></script>
+<script>if (!window.Plotly) document.write('<script src="https://cdn.plot.ly/plotly-4.1.1.min.js"><\/script>');</script>
 <style>
 html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;color:#131722}
 #wrap{display:flex;border:1px solid #e0e3eb;border-radius:4px;overflow:hidden}
@@ -25,7 +26,10 @@ html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacS
   white-space:nowrap;transform:translate(-50%,-50%);display:none}
 #last{position:absolute;z-index:6;pointer-events:none;color:#fff;font-size:11.5px;font-weight:600;padding:2px 5px;
   border-radius:2px;display:none;transform:translateY(-50%)}
-#hint{position:absolute;right:80px;top:8px;z-index:5;font-size:11.5px;color:#787b86;pointer-events:none}
+#hint{position:absolute;right:80px;top:52px;z-index:5;font-size:11.5px;color:#787b86;pointer-events:none}
+#tb .t{font-size:12px;font-weight:700}
+#txt{position:absolute;z-index:8;display:none;font:13px inherit;padding:3px 6px;border:1px solid #2962ff;border-radius:3px;
+  min-width:160px;outline:none}
 </style>
 </head>
 <body>
@@ -38,6 +42,10 @@ html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacS
   <button data-m="drawopenpath" title="Ελεύθερο σχέδιο (πινέλο)">🖌️</button>
   <button data-m="drawrect" title="Ορθογώνιο / ζώνη">▭</button>
   <button data-m="drawcircle" title="Κύκλος / έλλειψη">◯</button>
+  <button data-t="hline" title="Οριζόντια γραμμή (στήριξη/αντίσταση): ένα κλικ στην τιμή">―</button>
+  <button data-t="vline" title="Κάθετη γραμμή: ένα κλικ στην ημερομηνία">│</button>
+  <button data-t="fib" class="t" title="Fibonacci retracement: σύρε από την κορυφή στον πάτο (ή αντίστροφα)">Fib</button>
+  <button data-t="text" class="t" title="Κείμενο: κλικ στο σημείο, γράψε, Enter">T</button>
   <span class="sep"></span>
   <label title="Χρώμα νέων σχεδίων"><input type="color" id="col" value="#2962ff"></label>
   <label title="Πάχος γραμμής" style="height:28px"><select id="wid"><option value="1">1px</option><option value="2" selected>2px</option><option value="4">4px</option></select></label>
@@ -48,7 +56,7 @@ html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacS
   <span class="sep"></span>
   <button id="snap" title="Λήψη εικόνας του διαγράμματος (PNG)">📷</button>
 </div>
-<div id="main"><div id="wm"></div><div id="leg"></div><div id="last"></div><div id="hint"></div><div id="c"></div></div>
+<div id="main"><div id="wm"></div><div id="leg"></div><div id="last"></div><div id="hint"></div><input id="txt" placeholder="Γράψε και πάτα Enter"><div id="c"></div></div>
 </div>
 <script>
 // Ελάχιστο πρωτόκολλο Streamlit components (χωρίς npm): ready → render → setComponentValue / setFrameHeight
@@ -69,20 +77,23 @@ function userShapes() {
 }
 function userNotes() {
   return (gd.layout.annotations || []).filter(a => a && a.name === "u").map(a => ({
-    x: a.x, y: a.y, text: a.text, xref: a.xref, yref: a.yref, showarrow: a.showarrow, ax: a.ax, ay: a.ay,
+    x: a.x, y: a.y, text: a.text, xanchor: a.xanchor, xref: a.xref, yref: a.yref, showarrow: a.showarrow, ax: a.ax, ay: a.ay,
     arrowhead: a.arrowhead, bgcolor: a.bgcolor, bordercolor: a.bordercolor, font: a.font, name: "u", captureevents: false
   }));
 }
 const HINT = {pan: "Σύρε για να μετακινήσεις · ροδέλα για zoom", zoom: "Τράβα ένα παράθυρο για μεγέθυνση",
   drawline: "Πάτα και σύρε για γραμμή τάσης", drawopenpath: "Ζωγράφισε ελεύθερα με το ποντίκι ή το δάχτυλο",
   drawrect: "Πάτα και σύρε για ορθογώνιο", drawcircle: "Πάτα και σύρε για κύκλο"};
+let tool = null;                     // δικά μας εργαλεία: hline, vline, fib, text
 function mark(m) {
-  document.querySelectorAll("#tb button[data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  document.querySelectorAll("#tb button[data-m]").forEach(b => b.classList.toggle("on", !tool && b.dataset.m === m));
+  document.querySelectorAll("#tb button[data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === tool));
   document.getElementById("hint").textContent = (HINT[m] || "") + (m && m.startsWith("draw") ? " · σώζεται αυτόματα" : "");
 }
 document.querySelectorAll("#tb button[data-m]").forEach(b => b.addEventListener("click", () => {
   if (!inited) return;
   if (typeof erasing !== "undefined" && erasing) { erasing = false; document.getElementById("erase").classList.remove("on"); }
+  tool = null;
   curMode = b.dataset.m;
   Plotly.relayout(gd, {dragmode: b.dataset.m}); mark(b.dataset.m);
 }));
@@ -121,21 +132,107 @@ gd.addEventListener("mousedown", (e) => {          // η γόμα: ποιο σχ
       if (d < bestD) { bestD = d; best = +p.getAttribute("data-index"); }
     }
   }
-  if (best >= 0 && delShape(best)) { e.stopPropagation(); e.preventDefault(); }
+  if (best >= 0 && delShape(best)) { e.stopPropagation(); e.preventDefault(); return; }
+  const an = gd.layout.annotations || [];       // ...ή κείμενο;
+  [...gd.querySelectorAll(".annotation[data-index]")].some(el => {
+    const r = el.getBoundingClientRect(), k = +el.getAttribute("data-index");
+    if (e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4
+        && an[k] && an[k].name === "u") {
+      Plotly.relayout(gd, {annotations: an.filter((_, j) => j !== k)}); e.stopPropagation(); e.preventDefault(); return true;
+    }
+  });
 }, true);
 document.getElementById("undo").addEventListener("click", () => {
   if (!inited) return;
   const sh = gd.layout.shapes || [];
   for (let i = sh.length - 1; i >= 0; i--) if (sh[i] && sh[i].name === "u") { delShape(i); return; }
+  const an = gd.layout.annotations || [];
+  for (let i = an.length - 1; i >= 0; i--) if (an[i] && an[i].name === "u") {
+    Plotly.relayout(gd, {annotations: an.filter((_, j) => j !== i)}); return; }
   document.getElementById("hint").textContent = "Δεν υπάρχει σχέδιο για αναίρεση";
 });
+
+// ---- εργαλεία με ένα κλικ: οριζόντια/κάθετη γραμμή, κείμενο · Fibonacci από μια γραμμή που σέρνεις ----
+const THINT = {hline: "Κάνε κλικ στην τιμή για οριζόντια γραμμή", vline: "Κάνε κλικ στην ημερομηνία για κάθετη γραμμή",
+  fib: "Σύρε από την κορυφή στον πάτο (ή αντίστροφα) για Fibonacci", text: "Κάνε κλικ εκεί που θέλεις το κείμενο"};
+document.querySelectorAll("#tb button[data-t]").forEach(b => b.addEventListener("click", () => {
+  if (!inited) return;
+  if (erasing) { erasing = false; document.getElementById("erase").classList.remove("on"); }
+  tool = tool === b.dataset.t ? null : b.dataset.t;
+  curMode = tool === "fib" ? "drawline" : "pan";
+  Plotly.relayout(gd, {dragmode: curMode}); mark(curMode);
+  if (tool) document.getElementById("hint").textContent = THINT[tool] + " · σώζεται αυτόματα";
+}));
+const colNow = () => document.getElementById("col").value, widNow = () => +document.getElementById("wid").value;
+const fmtP = v => (+v).toLocaleString("el-GR", {minimumFractionDigits: DEC, maximumFractionDigits: DEC});
+function toData(e) {                  // θέση ποντικιού → (ημερομηνία, τιμή) στο κύριο διάγραμμα
+  const fl = gd._fullLayout, xa = fl.xaxis, ya = fl.yaxis, r = gd.getBoundingClientRect();
+  const px = e.clientX - r.left - xa._offset, py = e.clientY - r.top - ya._offset;
+  if (px < 0 || px > xa._length || py < 0 || py > ya._length) return null;
+  return {x: xa.l2r(xa.p2l(px)), y: ya.l2r(ya.p2l(py)), cx: e.clientX - r.left, cy: e.clientY - r.top};
+}
+function addShape(sh) {
+  Plotly.relayout(gd, {shapes: (gd.layout.shapes || []).concat([Object.assign({name: "u", editable: true}, sh)])});
+}
+gd.addEventListener("mousedown", (e) => {
+  if (!tool || tool === "fib" || erasing) return;
+  const p = toData(e); if (!p) return;
+  e.stopPropagation(); e.preventDefault();
+  const line = {color: colNow(), width: widNow()};
+  if (tool === "hline")
+    addShape({type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: p.y, y1: p.y, line,
+              label: {text: fmtP(p.y), textposition: "end", font: {color: colNow(), size: 11}}});
+  else if (tool === "vline")
+    addShape({type: "line", xref: "x", x0: p.x, x1: p.x, yref: "paper", y0: 0, y1: 1, line});
+  else if (tool === "text") {
+    const t = document.getElementById("txt");
+    t.style.left = p.cx + "px"; t.style.top = (p.cy - 12) + "px"; t.style.display = "block"; t.value = "";
+    t.dataset.x = p.x; t.dataset.y = p.y; setTimeout(() => t.focus(), 0);
+  }
+}, true);
+document.getElementById("txt").addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (e.key === "Escape") { t.style.display = "none"; return; }
+  if (e.key !== "Enter") return;
+  t.style.display = "none";
+  if (!t.value.trim()) return;
+  Plotly.relayout(gd, {annotations: (gd.layout.annotations || []).concat([{x: t.dataset.x, y: +t.dataset.y, xref: "x",
+    yref: "y", text: t.value.trim().slice(0, 200), showarrow: false, xanchor: "left", font: {color: colNow(), size: 13},
+    bgcolor: "rgba(255,255,255,.8)", name: "u", captureevents: false}])});
+});
+document.getElementById("txt").addEventListener("blur", (e) => { e.target.style.display = "none"; });
+const FIB = [[0, "#787b86"], [0.236, "#f23645"], [0.382, "#ff9800"], [0.5, "#4caf50"], [0.618, "#089981"],
+             [0.786, "#00bcd4"], [1, "#787b86"]];
+function makeFib() {                  // η γραμμή που μόλις σύρθηκε γίνεται επίπεδα Fibonacci
+  const sh = (gd.layout.shapes || []).slice(), i = sh.length - 1, s = sh[i];
+  if (!s || s.name !== "u" || s.type !== "line" || (s.label && s.label.text)) return false;
+  const y0 = +s.y0, y1 = +s.y1, xs = [s.x0, s.x1].sort();
+  sh.splice(i, 1);
+  FIB.forEach(([l, c]) => {
+    const y = y1 + (y0 - y1) * l;
+    sh.push({type: "line", xref: "x", yref: "y", x0: xs[0], x1: xs[1], y0: y, y1: y, name: "u", editable: true,
+             line: {color: c, width: 1}, label: {text: `Fib ${String(l).replace(".", ",")} · ${fmtP(y)}`,
+             textposition: "start", font: {color: c, size: 10}}});
+  });
+  Plotly.relayout(gd, {shapes: sh});
+  return true;
+}
+
 document.getElementById("reset").addEventListener("click", () => {
   if (inited) Plotly.relayout(gd, {"xaxis.autorange": true, "yaxis.autorange": true});
 });
 // ---- υπόμνημα O/H/L/C πάνω αριστερά (όπως TradingView), ενημερώνεται με το ποντίκι ----
 let LEG = {title: ""};
+// ελληνικά για το plotly: μήνες/ημέρες στους άξονες και στο hover, υποδιαστολή «,» και χιλιάδες «.»
+Plotly.register({moduleType: "locale", name: "el", dictionary: {}, format: {
+  days: ["Κυριακή", "Δευτέρα", "Τρίτη", "Τετάρτη", "Πέμπτη", "Παρασκευή", "Σάββατο"],
+  shortDays: ["Κυρ", "Δευ", "Τρί", "Τετ", "Πέμ", "Παρ", "Σάβ"],
+  months: ["Ιανουάριος", "Φεβρουάριος", "Μάρτιος", "Απρίλιος", "Μάιος", "Ιούνιος", "Ιούλιος", "Αύγουστος",
+           "Σεπτέμβριος", "Οκτώβριος", "Νοέμβριος", "Δεκέμβριος"],
+  shortMonths: ["Ιαν", "Φεβ", "Μαρ", "Απρ", "Μαΐ", "Ιουν", "Ιουλ", "Αυγ", "Σεπ", "Οκτ", "Νοε", "Δεκ"],
+  date: "%d/%m/%Y", decimal: ",", thousands: "."}});
 let DEC = 2;
-const f2 = v => (v == null || isNaN(v)) ? "–" : (+v).toLocaleString("en-US", {minimumFractionDigits: DEC, maximumFractionDigits: DEC});
+const f2 = v => (v == null || isNaN(v)) ? "–" : (+v).toLocaleString("el-GR", {minimumFractionDigits: DEC, maximumFractionDigits: DEC});
 // ετικέτα τελευταίας τιμής πάνω στον άξονα τιμών (όπως TradingView)
 let LAST = null, WM = "";
 function placeWm() {
@@ -156,7 +253,8 @@ function placeLast() {
   el.textContent = LAST.text; el.style.background = LAST.bg;
   el.style.left = (fl._size.l + fl._size.w + 1) + "px"; el.style.top = y + "px"; el.style.display = "block";
 }
-const fv = v => v == null ? "–" : v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v);
+const fv = v => v == null ? "–" : v >= 1e9 ? f1(v / 1e9, 2) + " δισ." : v >= 1e6 ? f1(v / 1e6, 2) + " εκ." : v >= 1e3 ? f1(v / 1e3, 1) + " χιλ." : String(v);
+function f1(v, d) { return (+v).toLocaleString("el-GR", {minimumFractionDigits: d, maximumFractionDigits: d}); }
 function legendAt(i) {
   const tr = gd._fullData || [];
   const pr = tr.find(t => t.type === "candlestick" || t.type === "ohlc");
@@ -165,14 +263,18 @@ function legendAt(i) {
     if (i == null || i >= pr.close.length) i = pr.close.length - 1;
     const o = pr.open[i], hi = pr.high[i], lo = pr.low[i], c = pr.close[i];
     const prev = i > 0 ? pr.close[i - 1] : o, ch = c - prev, col = c >= o ? "#26a69a" : "#ef5350";
-    h += ["O", o, "H", hi, "L", lo, "C", c].map((v, k) => k % 2 ? `<span style="color:${col}">${f2(v)}</span>` : `<span class="k">${v}</span>`).join("");
-    h += ` <span style="color:${col}">${ch >= 0 ? "+" : ""}${f2(ch)} (${ch >= 0 ? "+" : ""}${(prev ? ch / prev * 100 : 0).toFixed(2)}%)</span>`;
+    h += ["Α", o, "Υ", hi, "Χ", lo, "Κ", c].map((v, k) => k % 2 ? `<span style="color:${col}">${f2(v)}</span>` : `<span class="k">${v}</span>`).join("");
+    h += ` <span style="color:${col}">${ch >= 0 ? "+" : ""}${f2(ch)} (${ch >= 0 ? "+" : ""}${f1(prev ? ch / prev * 100 : 0, 2)}%)</span>`;
     const vt = tr.find(t => t.name === "Όγκος" && t.type === "bar");
-    if (vt && vt.y) h += `<br><span class="ind"><span class="k" style="margin-left:0">Vol</span><span style="color:${col}">${fv(vt.y[i])}</span></span>`;
+    if (vt && vt.y) h += `<br><span class="ind"><span class="k" style="margin-left:0">Όγκος</span><span style="color:${col}">${fv(vt.y[i])}</span></span>`;
     const ind = tr.filter(t => t.type === "scatter" && t.name && t.y && t.y.length === pr.close.length && t.hoverinfo !== "skip" && t.showlegend !== false)
       .map(t => `<span class="k" style="margin-left:0">${t.name}</span><span style="color:${(t.line && t.line.color) || "#131722"}">${f2(t.y[i])}</span>`);
     if (ind.length) h += `<br><span class="ind">${ind.join(" &nbsp; ")}</span>`;
-    const x = pr.x[i]; if (x != null) h += `<br><span class="ind k" style="margin-left:0">${String(x).replace("T", " ").slice(0, 16).replace(" 00:00", "")}</span>`;
+    const x = pr.x[i]; if (x != null) {
+      const t = String(x).replace("T", " "), dd = t.slice(8, 10) + "/" + t.slice(5, 7) + "/" + t.slice(0, 4);
+      const hm = t.slice(11, 16);
+      h += `<br><span class="ind k" style="margin-left:0">${dd}${hm && hm !== "00:00" ? " " + hm : ""}</span>`;
+    }
   }
   document.getElementById("leg").innerHTML = h;
 }
@@ -191,13 +293,15 @@ window.addEventListener("message", (e) => {
   if (!e.data || e.data.type !== "streamlit:render") return;
   const a = e.data.args;
   const fig = JSON.parse(a.fig);
-  const cfg = Object.assign({responsive: true}, a.config || {});
+  const cfg = Object.assign({responsive: true}, a.config || {}, {locale: "el"});
   // το εργαλείο και το χρώμα που διάλεξε ο χρήστης μένουν μετά από κάθε ανανέωση
   if (curMode) fig.layout.dragmode = curMode; else curMode = fig.layout.dragmode || "pan";
   LEG.title = a.title || "";
+  // εδώ οι μήνες γράφονται με ελληνικά ονόματα (Ιαν 2026) από το locale, αντί για αριθμούς
+  Object.keys(fig.layout).filter(k => k.startsWith("xaxis")).forEach(k => { delete fig.layout[k].tickformatstops; });
   const la = (fig.layout.annotations || []).find(x => x && x.name === "last");
   if (la) { LAST = {y: la.y, text: la.text, bg: la.bgcolor};
-    const v = parseFloat(String(la.text).replace(/,/g, "")); DEC = Math.abs(v) < 1 ? 6 : Math.abs(v) < 10 ? 4 : 2; }
+    const v = parseFloat(String(la.text).replace(/<[^>]+>/g, "").replace(/\./g, "").replace(",", ".")); DEC = Math.abs(v) < 1 ? 6 : Math.abs(v) < 10 ? 4 : 2; }
   // το όνομα στο φόντο γίνεται απλό HTML (δεν «πιάνει» το ποντίκι όταν σχεδιάζεις από πάνω του)
   const wa = (fig.layout.annotations || []).find(x => x && x.name === "wm");
   WM = wa ? wa.text : "";
@@ -217,6 +321,7 @@ window.addEventListener("message", (e) => {
       gd.on("plotly_afterplot", placeLast);
       gd.on("plotly_relayout", (ev) => {
         const keys = Object.keys(ev || {});
+        if (tool === "fib" && keys.includes("shapes") && makeFib()) return;
         if (keys.some(k => k.startsWith("shapes") || k.startsWith("annotations"))) {
           clearTimeout(timer); timer = setTimeout(push, 400);       // αποθήκευση λίγο μετά την τελευταία κίνηση
         }

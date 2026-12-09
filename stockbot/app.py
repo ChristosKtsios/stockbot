@@ -54,7 +54,7 @@ pages = [
     st.Page("views/legal_page.py", title="Νομικά", icon=":material/gavel:"),
 ]
 nav = st.navigation(pages)
-st.logo(str(Path(__file__).parent / "assets" / "logo.svg"), size="large")
+st.logo(str(Path(__file__).parent / "assets" / "logo_light.svg"), size="large")
 with st.sidebar:
     # γρήγορη αναζήτηση από κάθε σελίδα (όπως η μπάρα αναζήτησης των οικονομικών sites)
     with st.form("quick_search", clear_on_submit=True, border=False):
@@ -64,8 +64,7 @@ with st.sidebar:
             st.session_state.open_ticker = qs.strip()
             st.switch_page("views/analyze.py")
     st.divider()
-    st.markdown(f"**{user.get('display_name') or user['email'].split('@')[0]}**")
-    st.caption(user["email"])
+    design.user_card(user.get("display_name") or user["email"].split("@")[0], user["email"])
     if st.button("Αποσύνδεση", icon=":material/logout:", width="stretch"):
         auth.logout()
     st.caption("Μόνο ανάλυση: δεν γίνονται συναλλαγές και δεν δίνονται επενδυτικές συμβουλές.")

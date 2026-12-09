@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="./klinecharts-pro.css">
+<script src="./klinecharts.min.js"></script>
+<script src="./klinecharts-pro.umd.js"></script>
+<style>
+html,body{margin:0;padding:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+#c{width:100%;height:760px;border:1px solid #e0e3eb;border-radius:4px;box-sizing:border-box;overflow:hidden}
+.klinecharts-pro-period-bar .item{white-space:nowrap}
+#st{position:absolute;right:12px;bottom:6px;font-size:11.5px;color:#787b86;pointer-events:none;z-index:50}
+</style>
+</head>
+<body>
+<div id="c"></div><div id="st"></div>
+<script>
+// Ελάχιστο πρωτόκολλο Streamlit components: ready → render → setComponentValue / setFrameHeight
+function send(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*"); }
+
+// ---------- ελληνικά: μενού, εργαλεία, δείκτες και υπόμνημα ----------
+klinechartspro.loadLocales("el-GR", {
+  indicator: "Δείκτες", main_indicator: "Δείκτες στην τιμή", sub_indicator: "Δείκτες κάτω από την τιμή",
+  setting: "Ρυθμίσεις", timezone: "Ώρα", screenshot: "Εικόνα", full_screen: "Πλήρης οθόνη",
+  exit_full_screen: "Έξοδος", save: "Αποθήκευση", confirm: "OK", cancel: "Άκυρο",
+  ma: "ΚΜΟ (κινητός μέσος όρος)", ema: "ΕΚΜΟ (εκθετικός κινητός μέσος)", sma: "SMA (εξομαλυμένος μέσος)",
+  boll: "Ζώνες Bollinger", bbi: "BBI", sar: "Parabolic SAR", vol: "Όγκος", macd: "MACD", kdj: "Στοχαστικός (KDJ)",
+  rsi: "RSI (δείκτης σχετικής ισχύος)", bias: "BIAS (απόκλιση από μέσο)", brar: "BRAR (δείκτης διάθεσης)",
+  cci: "CCI", dmi: "DMI / ADX", cr: "CR (δείκτης ενέργειας)", psy: "PSY (ψυχολογική γραμμή)",
+  dma: "DMA (διαφορά μέσων)", trix: "TRIX", obv: "OBV (όγκος ισορροπίας)", vr: "VR (λόγος όγκου)",
+  wr: "Williams %R", mtm: "Momentum (ορμή)", emv: "EMV (ευκολία κίνησης)", roc: "ROC (ρυθμός μεταβολής)",
+  pvt: "PVT (τάση τιμής-όγκου)", ao: "Awesome Oscillator",
+  utc: "UTC", honolulu: "(UTC-10) Χονολουλού", juneau: "(UTC-8) Τζουνό", los_angeles: "(UTC-7) Λος Άντζελες",
+  chicago: "(UTC-5) Σικάγο", toronto: "(UTC-4) Τορόντο", sao_paulo: "(UTC-3) Σάο Πάολο", london: "(UTC+1) Λονδίνο",
+  berlin: "(UTC+2) Βερολίνο", bahrain: "(UTC+3) Μπαχρέιν", dubai: "(UTC+4) Ντουμπάι", ashkhabad: "(UTC+5) Ασγκαμπάτ",
+  almaty: "(UTC+6) Αλμάτι", bangkok: "(UTC+7) Μπανγκόκ", shanghai: "(UTC+8) Σαγκάη", tokyo: "(UTC+9) Τόκιο",
+  sydney: "(UTC+10) Σίδνεϊ", norfolk: "(UTC+12) Νόρφολκ",
+  horizontal_straight_line: "Οριζόντια γραμμή", horizontal_ray_line: "Οριζόντια ημιευθεία",
+  horizontal_segment: "Οριζόντιο τμήμα", vertical_straight_line: "Κάθετη γραμμή", vertical_ray_line: "Κάθετη ημιευθεία",
+  vertical_segment: "Κάθετο τμήμα", straight_line: "Γραμμή τάσης (προέκταση)", ray_line: "Ημιευθεία",
+  segment: "Γραμμή τάσης", arrow: "Βέλος", price_line: "Γραμμή τιμής", price_channel_line: "Κανάλι τιμής",
+  parallel_straight_line: "Παράλληλο κανάλι", fibonacci_line: "Fibonacci αναδρομή",
+  fibonacci_segment: "Fibonacci αναδρομή (τμήμα)", fibonacci_circle: "Κύκλοι Fibonacci", fibonacci_spiral: "Σπείρα Fibonacci",
+  fibonacci_speed_resistance_fan: "Βεντάλια Fibonacci", fibonacci_extension: "Fibonacci προέκταση", gann_box: "Κουτί Gann",
+  rect: "Ορθογώνιο", parallelogram: "Παραλληλόγραμμο", circle: "Κύκλος", triangle: "Τρίγωνο",
+  three_waves: "Τρία κύματα", five_waves: "Πέντε κύματα (Elliott)", eight_waves: "Οκτώ κύματα (Elliott)",
+  any_waves: "Ελεύθερα κύματα", abcd: "Μοτίβο ABCD", xabcd: "Μοτίβο XABCD",
+  weak_magnet: "Μαγνήτης (ασθενής)", strong_magnet: "Μαγνήτης (ισχυρός)",
+  candle_type: "Τύπος κεριών", candle_solid: "Γεμάτα κεριά", candle_stroke: "Κούφια κεριά",
+  candle_up_stroke: "Κούφια ανοδικά", candle_down_stroke: "Κούφια καθοδικά", ohlc: "OHLC", area: "Περιοχή",
+  last_price_show: "Τελευταία τιμή", high_price_show: "Υψηλό", low_price_show: "Χαμηλό",
+  indicator_last_value_show: "Τελευταία τιμή δεικτών", price_axis_type: "Κλίμακα τιμής", normal: "Κανονική",
+  percentage: "Ποσοστιαία", log: "Λογαριθμική", reverse_coordinate: "Αντεστραμμένη", grid_show: "Πλέγμα",
+  restore_default: "Επαναφορά", search_symbol: "Αναζήτηση", symbol_search: "Αναζήτηση συμβόλου",
+  symbol_code: "Σύμβολο", params_1: "Παράμ. 1", params_2: "Παράμ. 2", params_3: "Παράμ. 3", params_4: "Παράμ. 4",
+  params_5: "Παράμ. 5", period: "Περίοδος", standard_deviation: "Τυπική απόκλιση"
+});
+klinecharts.registerLocale("el-GR", {time: "Ημ/νία: ", open: "Α: ", high: "Υ: ", low: "Χ: ", close: "Κ: ",
+  volume: "Όγκος: ", turnover: "Τζίρος: ", change: "Μεταβολή: "});
+
+const MON = ["Ιαν", "Φεβ", "Μαρ", "Απρ", "Μαΐ", "Ιουν", "Ιουλ", "Αυγ", "Σεπ", "Οκτ", "Νοε", "Δεκ"];
+function grDate(dtf, ts, fmt, type) {        // 09/12/2026 · στον άξονα 09/12 ή «Δεκ 2026»
+  const d = new Date(ts), dd = String(d.getDate()).padStart(2, "0"), mm = String(d.getMonth() + 1).padStart(2, "0");
+  if (type === 2) {
+    if (fmt === "YYYY") return String(d.getFullYear());
+    if (fmt === "YYYY-MM") return MON[d.getMonth()] + " " + d.getFullYear();
+    return dd + "/" + mm;
+  }
+  return dd + "/" + mm + "/" + d.getFullYear();
+}
+// ---------- πιάνουμε το διάγραμμα για να σώζουμε κάθε σχέδιο ----------
+let CH = null;
+const ids = new Set();
+const _init = klinecharts.init;
+klinecharts.init = function () {
+  const opt = arguments[1] = Object.assign({}, arguments[1] || {});
+  opt.customApi = Object.assign({}, opt.customApi || {}, {formatDate: grDate});   // ελληνικές ημερομηνίες
+  const ch = _init.apply(this, arguments);
+  CH = ch;
+  const _co = ch.createOverlay.bind(ch);
+  ch.createOverlay = function (v, pane) {
+    const r = _co(v, pane);
+    (Array.isArray(r) ? r : [r]).forEach(id => { if (id) ids.add(id); });
+    return r;
+  };
+  return ch;
+};
+function overlays() {
+  const out = [];
+  for (const id of [...ids]) {
+    const o = CH && CH.getOverlayById(id);
+    if (!o) { ids.delete(id); continue; }
+    if (!o.points || !o.points.length) continue;
+    out.push({name: o.name, paneId: o.paneId || "candle_pane", lock: !!o.lock, visible: o.visible !== false,
+              points: o.points.map(p => ({timestamp: p.timestamp, value: p.value})),
+              styles: o.styles || null, extendData: o.extendData == null ? null : o.extendData});
+  }
+  return out;
+}
+
+// ---------- δεδομένα από τον server (ημερήσια) → ημερήσιο / εβδομαδιαίο / μηνιαίο ----------
+let BARS = [];
+function group(per) {
+  if (per.timespan === "day") return BARS;
+  const out = [], key = per.timespan === "week"
+    ? t => { const d = new Date(t); const w = new Date(d); w.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return w.toDateString(); }
+    : t => { const d = new Date(t); return d.getFullYear() + "-" + d.getMonth(); };
+  let cur = null, k = null;
+  for (const b of BARS) {
+    const kb = key(b.timestamp);
+    if (kb !== k) { if (cur) out.push(cur); k = kb; cur = Object.assign({}, b); }
+    else { cur.high = Math.max(cur.high, b.high); cur.low = Math.min(cur.low, b.low); cur.close = b.close; cur.volume += b.volume; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+const datafeed = {
+  searchSymbols: async () => [],
+  getHistoryKLineData: async (sym, per, from, to) => group(per).filter(b => b.timestamp >= from && b.timestamp <= to),
+  subscribe: () => {}, unsubscribe: () => {}
+};
+
+let started = false, lastSent = "", seq = 0;
+const sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function push() {
+  if (!CH) return;
+  const v = {overlays: overlays()};
+  const s = JSON.stringify(v);
+  if (s === lastSent) return;
+  lastSent = s;
+  v.seq = sid + "-" + (++seq);
+  send("streamlit:setComponentValue", {value: v, dataType: "json"});
+  const st = document.getElementById("st");
+  st.textContent = "✓ Τα σχέδια σώθηκαν"; clearTimeout(push.t); push.t = setTimeout(() => st.textContent = "", 2500);
+}
+function restore(saved) {
+  // περιμένουμε να φορτωθούν τα κεριά και μετά ξαναζωγραφίζουμε τα αποθηκευμένα σχέδια
+  const t = setInterval(() => {
+    if (!CH || !CH.getDataList().length) return;
+    clearInterval(t);
+    (saved || []).forEach(o => {
+      const c = {name: o.name, points: o.points, lock: o.lock, visible: o.visible, groupId: "drawing_tools"};
+      if (o.styles) c.styles = o.styles;
+      if (o.extendData != null) c.extendData = o.extendData;
+      try { CH.createOverlay(c, o.paneId); } catch (e) {}
+    });
+    lastSent = JSON.stringify({overlays: overlays()});
+    setInterval(push, 1200);          // κάθε σχέδιο, μετακίνηση ή σβήσιμο σώζεται σε ~1 δευτερόλεπτο
+  }, 100);
+}
+
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "streamlit:render" || started) return;
+  started = true;
+  const a = e.data.args;
+  BARS = a.bars.map(r => ({timestamp: r[0], open: r[1], high: r[2], low: r[3], close: r[4], volume: r[5]}));
+  new klinechartspro.KLineChartPro({
+    container: document.getElementById("c"), locale: "el-GR", theme: "light", timezone: "Europe/Athens",
+    watermark: a.symbol,
+    symbol: {ticker: a.symbol, name: a.name, shortName: a.symbol, exchange: a.exchange, pricePrecision: a.precision,
+             volumePrecision: 0, priceCurrency: a.currency},
+    period: {multiplier: 1, timespan: "day", text: "Η"},
+    periods: [{multiplier: 1, timespan: "day", text: "Ημέρα"}, {multiplier: 1, timespan: "week", text: "Εβδομάδα"},
+              {multiplier: 1, timespan: "month", text: "Μήνας"}],
+    mainIndicators: ["MA"], subIndicators: ["VOL", "RSI"], datafeed
+  });
+  restore(a.saved);
+  send("streamlit:setFrameHeight", {height: 766});
+});
+window.addEventListener("beforeunload", push);
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>

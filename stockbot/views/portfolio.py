@@ -271,22 +271,23 @@ def versions_box(ticker: str, key: str):
 
 
 with tab_draw:
-    st.caption("Ό,τι σχεδιάζεις στην καρτέλα «✏️ Τα σχέδιά μου» σώζεται αυτόματα ανά σύμβολο, χωρίς όριο. "
+    st.caption("Ό,τι σχεδιάζεις στις καρτέλες «Τεχν. Ανάλυση» και «Metastock» σώζεται αυτόματα ανά μετοχή, χωρίς όριο. "
                "Κρατάμε και **ιστορικό εκδόσεων** (μία ανά 10 λεπτά σχεδίασης και πάντα πριν από κάθε σβήσιμο), "
                "ώστε να γυρίσεις πίσω αν σβήσεις κάτι κατά λάθος.")
     dix = {d["ticker"]: d for d in db.drawings_index(user["id"]) if d["shapes"] or d["notes"]}
     allt = sorted(set(dix) | set(db.history_tickers(user["id"])))
     if not allt:
-        st.info("Δεν έχεις σχέδια ακόμα. Άνοιξε μια μετοχή, πήγαινε στην καρτέλα «✏️ Τα σχέδιά μου» και "
-                "σχεδίασε με τα εργαλεία στα αριστερά του διαγράμματος.")
+        st.info("Δεν έχεις σχέδια ακόμα. Άνοιξε μια μετοχή και σχεδίασε με τα εργαλεία στα αριστερά του "
+                "διαγράμματος, στην «Τεχν. Ανάλυση» ή στο «Metastock».")
     for t in allt:
         d = dix.get(t)
         c1, c2, c3, c4 = st.columns([2, 3, 1.3, 1])
-        c1.markdown(f"**{t}**")
-        c2.caption(f"{d['shapes']} σχήματα · {d['notes']} σημειώσεις · τελευταία αλλαγή {local(d['updated_at'])}"
+        base, ta = t.removesuffix("#TA"), t.endswith("#TA")
+        c1.markdown(f"**{base}** · {'Τεχν. Ανάλυση' if ta else 'Metastock'}")
+        c2.caption(f"{d['shapes']} σχέδια · {d['notes']} σημειώσεις · τελευταία αλλαγή {local(d['updated_at'])}"
                    if d else "κενό τώρα – υπάρχουν παλιές εκδόσεις")
         with c3.popover("🕘 Εκδόσεις", width="stretch"):
             versions_box(t, f"pf_{t}")
         if c4.button("Άνοιγμα", key=f"do{t}", width="stretch"):
-            st.session_state.open_ticker = t
+            st.session_state.open_ticker = base
             st.switch_page("views/analyze.py")
