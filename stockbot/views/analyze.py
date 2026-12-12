@@ -332,6 +332,7 @@ def live_price():
     _y = df[df.index >= df.index[-1] - pd.Timedelta(days=365)]
     if prev and abs(lp / prev - 1) > 0.5:          # ασυμφωνία πηγών → μένουμε στο ημερήσιο
         lp, when, prev = float(last.Close), None, float(last.Close) / (1 + chg)
+    st.session_state["_shown_px"] = (ticker, lp)        # η αποθήκευση κρατά την τιμή που βλέπει ο χρήστης
     design.quote(ticker.removesuffix(".AT") if ticker.endswith(".AT") else ticker, name,
                  f"{exch.country}, {exch.name}",
                  lp, (lp / prev - 1) if prev else 0.0,
@@ -453,10 +454,12 @@ with tab_chart:
 
 
 # ------------------------- αποθήκευση (κουμπί δίπλα στην τιμή) -------------------------
+_sp = st.session_state.get("_shown_px")
+save_px = float(_sp[1]) if _sp and _sp[0] == ticker else float(last.Close)
 with save_slot, st.popover("Αποθήκευση ανάλυσης", icon=":material/bookmark_add:", type="primary"):
     _fm = {f["id"]: f["path"] for f in db.list_folders(user["id"])}
     with st.form("save", clear_on_submit=True, border=False):
-        st.caption(f"Κρατά τον {ticker} με τα σχέδιά σου και την τιμή {design.num(float(last.Close))} σε φάκελο "
+        st.caption(f"Κρατά τον {ticker} με τα σχέδιά σου και την τιμή {design.num(save_px)} σε φάκελο "
                    "της επιλογής σου.")
         save_folder = st.selectbox("Φάκελος", [0] + list(_fm), key="save_folder",
                                    format_func=lambda f: "Χωρίς φάκελο" if not f else _fm[f])
@@ -475,7 +478,7 @@ with save_slot, st.popover("Αποθήκευση ανάλυσης", icon=":mater
                                if f["name"].lower() == new_folder.strip().lower()
                                and f["parent_id"] == folder), folder)
         db.save_analysis(user["id"], ticker=ticker, name=name, exchange=f"{exch.country} – {exch.name}", period="10y",
-                         data_date=data_date, price=float(last.Close), score=0, decision=f"{float(last.Close):,.2f}",
+                         data_date=data_date, price=save_px, score=0, decision=design.num(save_px),
                          verdicts=[], backtest={}, figure_json=fig.to_json(), note=note, folder_id=folder)
         st.success(f"Η ανάλυση του {ticker} αποθηκεύτηκε, μαζί με τα σχέδιά σου.")
         st.page_link("views/portfolio.py", label="Άνοιγμα αποθηκευμένων αναλύσεων", icon=":material/folder_special:")

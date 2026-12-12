@@ -7,6 +7,7 @@ import streamlit as st
 
 import analysis as A
 import db
+import design
 import uistate
 from plotting import figure_html
 
@@ -48,7 +49,7 @@ def safe(name: str) -> str:
 def render_item(i, fmap, in_trash=False):
     aid = i["id"]
     where = fmap.get(i.get("folder_id"), {}).get("path")
-    title = (f"**{i['ticker']}** · {i['name']} · {local(i['created_at'])} · τιμή {i['price']:,.2f}"
+    title = (f"**{i['ticker']}** · {i['name']} · {local(i['created_at'])} · τιμή {design.num(i['price'])}"
              + (f" · 📁 {where}" if where else ""))
     with st.expander(title):
         if in_trash:
@@ -63,7 +64,7 @@ def render_item(i, fmap, in_trash=False):
                 if st.button("Ναι, οριστική διαγραφή", key=f"pd{aid}", type="primary"):
                     db.delete_analysis(user["id"], aid)
                     st.rerun()
-        st.metric("Τιμή τη στιγμή της αποθήκευσης", f"{i['price']:,.2f}")
+        st.metric("Τιμή τη στιγμή της αποθήκευσης", design.num(i['price']))
         _dd = "/".join(reversed(str(i["data_date"])[:10].split("-")))
         st.caption(f"{i['exchange']}. Τιμές έως {_dd}.")
         if in_trash:
@@ -74,7 +75,7 @@ def render_item(i, fmap, in_trash=False):
             try:
                 with st.spinner("Φόρτωση τρέχουσας τιμής…"):
                     px, dd = current(i["ticker"])
-                st.metric(f"Τιμή σήμερα ({dd})", f"{px:,.2f}", f"{px / i['price'] - 1:+.2%} από την αποθήκευση")
+                st.metric(f"Τιμή σήμερα ({dd})", design.num(px), f"{design.pct(px / i['price'] - 1)} από την αποθήκευση")
             except Exception as e:
                 st.error(str(e))
 

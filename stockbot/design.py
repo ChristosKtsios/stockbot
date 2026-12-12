@@ -78,6 +78,27 @@ h2, h3, h4 {{ font-weight: 700 !important; letter-spacing: -0.015em; color: {INK
 .stButton > button[kind="primary"]:hover, .stFormSubmitButton > button[kind="primary"]:hover {{
   background: #1A37B4; border-color: #1A37B4; }}
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"] {{ border-radius: 10px !important; }}
+/* το μπλε της σελίδας ακόμα κι αν λείπει το .streamlit/config.toml (αλλιώς το Streamlit βάζει κόκκινο) */
+button[kind="primary"], button[kind="primaryFormSubmit"] {{ background: {AEGEAN} !important; border-color: {AEGEAN} !important;
+  color: #fff !important; }}
+button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {{ background: #1A37B4 !important; border-color: #1A37B4 !important; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs .react-aria-SelectionIndicator {{ background-color: {AEGEAN} !important; }}
+[data-testid="stTab"][aria-selected="true"], [data-testid="stTab"][aria-selected="true"] p {{ color: {AEGEAN} !important; }}
+[data-baseweb="tag"], [data-testid="stMultiSelectTagsContainer"] > span > span {{ background-color: {AEGEAN} !important; }}
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within {{
+  border-color: {AEGEAN} !important; }}
+[data-testid="stBaseButton-segmented_controlActive"], [data-testid="stBaseButton-pillsActive"],
+button[data-variant][aria-checked="true"] {{
+  border-color: {AEGEAN} !important; color: {AEGEAN} !important; background: #EEF2FF !important; }}
+[data-testid="stBaseButton-segmented_controlActive"] p, [data-testid="stBaseButton-pillsActive"] p,
+button[data-variant][aria-checked="true"] p {{ color: {AEGEAN} !important; }}
+[data-testid="stSidebar"] [data-testid="stTextInputRootElement"] {{ background: rgba(255,255,255,.06) !important;
+  border-color: rgba(255,255,255,.14) !important; }}
+[data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within, [data-baseweb="textarea"]:focus-within {{
+  border-color: {AEGEAN} !important; }}
+[data-baseweb="checkbox"] input:checked + div, [data-testid="stCheckbox"] [aria-checked="true"] > span:first-child {{
+  background-color: {AEGEAN} !important; border-color: {AEGEAN} !important; }}
+a {{ color: {AEGEAN}; }}
 :focus-visible {{ outline: 2px solid {AEGEAN} !important; outline-offset: 2px; }}
 
 /* καρτέλες όπως στο Capital: υπογράμμιση στο μπλε */

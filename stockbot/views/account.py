@@ -19,7 +19,7 @@ if user["user_key"].startswith("local:"):
         if c2.button("Αποστολή email επιβεβαίωσης", disabled=not mailer.configured()):
             st.info(auth.send_verification(user["id"], user["email"]))
         if not mailer.configured():
-            st.caption("Η αποστολή email δεν έχει ρυθμιστεί ακόμα (βλ. README → Email).")
+            st.caption("Η αποστολή email δεν είναι διαθέσιμη αυτή τη στιγμή. Δοκίμασε ξανά αργότερα.")
 st.write(f"**Αποθηκευμένες αναλύσεις:** {len(db.list_analyses(user['id']))}")
 
 if user["user_key"].startswith("local:"):

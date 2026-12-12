@@ -5,7 +5,7 @@ import legal
 
 st.title("Νομικά")
 if not legal.configured():
-    st.warning("Ο διαχειριστής δεν έχει συμπληρώσει ακόμα τα στοιχεία παρόχου (OPERATOR_NAME / ADDRESS / EMAIL).")
+    st.info("Τα στοιχεία επικοινωνίας του παρόχου θα προστεθούν σύντομα.")
 t1, t2, t3, t4 = st.tabs(["Όροι χρήσης", "Πολιτική απορρήτου", "Πηγές δεδομένων", "Στοιχεία παρόχου"])
 with t1:
     st.markdown(legal.terms_md())
