@@ -35,8 +35,16 @@ html, body, .stApp, [data-testid="stSidebar"], button, input, textarea, select,
 [data-testid="InputInstructions"] {{ display: none !important; }}
 [data-testid="stMetricValue"] {{ font-weight: 700; letter-spacing: -0.02em; }}
 [data-testid="stMetricLabel"] p {{ color: #5B6577; font-weight: 500; }}
-[data-testid="stToolbar"], [data-testid="stDecoration"], #MainMenu, footer {{ display: none !important; }}
-header[data-testid="stHeader"] {{ background: transparent; }}
+/* κρύβουμε μενού/deploy του Streamlit, αλλά ΟΧΙ όλη τη γραμμή: εκεί είναι και το κουμπί που ανοίγει το μενού στο κινητό */
+[data-testid="stDecoration"], #MainMenu, [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
+[data-testid="stToolbarActions"], footer {{ display: none !important; }}
+[data-testid="stExpandSidebarButton"] {{ background: #fff !important; border: 1px solid {LINE} !important;
+  border-radius: 10px; color: {INK} !important; }}
+[data-testid="stExpandSidebarButton"] * {{ color: {INK} !important; fill: {INK}; }}
+header[data-testid="stHeader"] {{ background: transparent; pointer-events: none; }}
+/* η διάφανη κεφαλίδα του Streamlit δεν πρέπει να «τρώει» τα κλικ (στο κινητό κάλυπτε τις καρτέλες Σύνδεση/Εγγραφή) */
+header[data-testid="stHeader"] button, header[data-testid="stHeader"] a,
+header[data-testid="stHeader"] [data-testid="stToolbar"] {{ pointer-events: auto; }}
 .block-container {{ padding-top: 2.2rem; max-width: 1280px; }}
 
 h1 {{ font-weight: 800 !important; letter-spacing: -0.025em; color: {INK}; }}
@@ -174,7 +182,7 @@ a {{ color: {AEGEAN}; }}
 [data-testid="stForm"] {{ border-radius: 14px; }}
 
 @media (max-width: 640px) {{
-  .block-container {{ padding-top: 1.2rem; }}
+  .block-container {{ padding-top: 3.8rem; }}
   .sb-quote__px {{ text-align: left; }}
 }}
 </style>
